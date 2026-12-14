@@ -20,3 +20,8 @@ screen*.png
 
 # Build logs
 android/*.log
+
+pctether/*.log
+
+pctether/pctether.exe
+pctether/pctether

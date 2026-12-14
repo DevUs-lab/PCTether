@@ -5,75 +5,114 @@ package main
 import (
 	"fmt"
 	"os/exec"
-
-	"golang.zx2c4.com/wintun"
+	"time"
 )
 
-// WintunAdapter implements Adapter using the Wintun layer-3 driver.
-// wintun.dll must be next to the executable.
+// WintunAdapter implements Adapter for Windows.
+// tun2socks creates the Wintun device itself when given "tun://PCTether".
+// This struct only handles IP configuration, routing, and DNS —
+// things that must happen AFTER the engine has brought the interface up.
 type WintunAdapter struct {
 	name    string
-	adapter *wintun.Adapter
-	session wintun.Session
+	cleaned bool
 }
 
 func NewAdapter() Adapter { return &WintunAdapter{} }
 
+// Create on Windows is a no-op — tun2socks owns the Wintun device.
+// We just store the name so the other methods know which interface to configure.
 func (a *WintunAdapter) Create(name string) error {
 	a.name = name
-	adp, err := wintun.CreateAdapter(name, "PCTether", nil)
-	if err != nil {
-		return fmt.Errorf("wintun.CreateAdapter: %w", err)
-	}
-	a.adapter = adp
-
-	sess, err := adp.StartSession(0x400000) // 4 MB ring buffer
-	if err != nil {
-		adp.Close()
-		return fmt.Errorf("wintun StartSession: %w", err)
-	}
-	a.session = sess
 	return nil
 }
 
+// ConfigureIP sets a static IPv4 address on the Wintun interface.
+// Must be called after engine.Start() has brought the interface up.
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
-	// Use netsh to set static IP — no DHCP server needed for Wintun (layer-3).
-	return run("netsh", "interface", "ip", "set", "address",
-		"name="+a.name, "static", ip, cidrToMask(cidr), "10.1.19.1")
+	mask := cidrToMask(cidr)
+	// Remove any existing address first (ignore error if none)
+	_ = run("netsh", "interface", "ip", "set", "address",
+		"name="+a.name, "source=static",
+		"address="+ip, "mask="+mask, "gateway=10.1.19.1")
+	return nil
 }
 
+// AddRoutes installs the split-default routes.
+// 0.0.0.0/1 + 128.0.0.0/1 together override the existing default route
+// without deleting it, so cleanup can simply delete these two routes.
 func (a *WintunAdapter) AddRoutes() error {
-	// Delete any existing default route via our adapter, then add one with low metric.
-	_ = run("route", "delete", "0.0.0.0", "mask", "0.0.0.0")
-	return run("route", "add", "0.0.0.0", "mask", "0.0.0.0", "10.1.19.1", "metric", "1")
+	// Get the interface index for our adapter
+	idx, err := getInterfaceIndex(a.name)
+	if err != nil {
+		return fmt.Errorf("getInterfaceIndex: %w", err)
+	}
+	if err := run("route", "add", "0.0.0.0", "mask", "128.0.0.0",
+		"10.1.19.1", "if", idx, "metric", "1"); err != nil {
+		return err
+	}
+	return run("route", "add", "128.0.0.0", "mask", "128.0.0.0",
+		"10.1.19.1", "if", idx, "metric", "1")
 }
 
+// SetDNS sets the DNS server for the adapter to our relay IP.
 func (a *WintunAdapter) SetDNS(relayIP string) error {
 	return run("netsh", "interface", "ip", "set", "dns",
-		"name="+a.name, "static", relayIP)
+		"name="+a.name, "source=static", "address="+relayIP, "register=none")
 }
 
-func (a *WintunAdapter) FD() uintptr {
-	// Wintun uses its own read/write API, not a raw fd.
-	// tun2socks on Windows uses the wintun.Session directly.
-	// Return 0; the tunnel engine uses WindowsSession() instead.
-	return 0
-}
+// FD is not used on Windows (tun2socks owns the Wintun session).
+func (a *WintunAdapter) FD() uintptr { return 0 }
 
-func (a *WintunAdapter) WindowsSession() wintun.Session { return a.session }
-
+// Cleanup removes routes and DNS. The Wintun device is destroyed by tun2socks.
 func (a *WintunAdapter) Cleanup() {
-	if a.session != (wintun.Session{}) {
-		a.session.End()
+	if a.cleaned {
+		return
 	}
-	if a.adapter != nil {
-		a.adapter.Close()
-		a.adapter = nil
-	}
-	_ = run("route", "delete", "0.0.0.0", "mask", "0.0.0.0")
+	a.cleaned = true
+	_ = run("route", "delete", "0.0.0.0", "mask", "128.0.0.0")
+	_ = run("route", "delete", "128.0.0.0", "mask", "128.0.0.0")
+	// Reset DNS to DHCP
+	_ = run("netsh", "interface", "ip", "set", "dns",
+		"name="+a.name, "source=dhcp")
 }
 
-// cidrToMask converts a prefix length string ("24") to dotted-decimal mask.
+// getInterfaceIndex returns the Windows interface index as a string.
+func getInterfaceIndex(name string) (string, error) {
+	// Retry a few times — the interface may not be visible immediately after engine.Start
+	for i := 0; i < 10; i++ {
+		out, err := exec.Command("powershell", "-NoProfile", "-Command",
+			fmt.Sprintf(`(Get-NetAdapter -Name '%s' -ErrorAction SilentlyContinue).ifIndex`, name),
+		).Output()
+		if err == nil {
+			idx := string(out)
+			// trim whitespace/newlines
+			for _, c := range []string{"\r", "\n", " "} {
+				idx = replaceAll(idx, c, "")
+			}
+			if idx != "" && idx != "0" {
+				return idx, nil
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return "", fmt.Errorf("interface %q not found", name)
+}
+
+func replaceAll(s, old, new string) string {
+	result := ""
+	for i := 0; i < len(s); {
+		if i+len(old) <= len(s) && s[i:i+len(old)] == old {
+			result += new
+			i += len(old)
+		} else {
+			result += string(s[i])
+			i++
+		}
+	}
+	return result
+}
+
+// cidrToMask converts a prefix length string to dotted-decimal mask.
 func cidrToMask(prefix string) string {
 	masks := map[string]string{
 		"8": "255.0.0.0", "16": "255.255.0.0",

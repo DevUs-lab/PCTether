@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/xjasonlyu/tun2socks/v2/engine"
 )
@@ -14,10 +15,9 @@ const (
 	adapterName = "PCTether"
 	adapterIP   = "10.1.19.2"
 	adapterCIDR = "24"
-	gatewayIP   = "10.1.19.1"
 	adapterMTU  = 1500
-	proxyAddr   = "socks5://127.0.0.1:1080"
-	dnsListen   = "10.1.19.2:53" // relay listens on the adapter's own IP
+	proxyURL    = "socks5://127.0.0.1:1080"
+	dnsListen   = "10.1.19.2:53"
 	socksAddr   = "127.0.0.1:1080"
 )
 
@@ -25,27 +25,44 @@ func main() {
 	log.SetFlags(log.Ltime | log.Lmsgprefix)
 	log.SetPrefix("[pctether] ")
 
-	// ── 1. Find and forward ADB ────────────────────────────────────────────
+	// ── 1. Find device and set up adb forward ─────────────────────────────
 	adb := &ADBManager{}
 	log.Println("Waiting for ADB device...")
 	if err := adb.WaitForDevice(); err != nil {
 		log.Fatalf("ADB: %v", err)
 	}
 	log.Printf("Device: %s", adb.DeviceSerial())
-
 	if err := adb.Forward(); err != nil {
 		log.Fatalf("ADB forward: %v", err)
 	}
 	log.Printf("adb forward %s %s — OK", forwardSpec, forwardSpec)
 	defer adb.RemoveForward()
 
-	// ── 2. Create the TUN/virtual adapter ─────────────────────────────────
+	// ── 2. Create adapter object (no-op on Windows, opens fd on Linux) ────
 	adp := NewAdapter()
 	if err := adp.Create(adapterName); err != nil {
 		log.Fatalf("Create adapter: %v", err)
 	}
 	defer adp.Cleanup()
 
+	// ── 3. Start tun2socks engine ─────────────────────────────────────────
+	// On Windows: creates Wintun adapter named adapterName.
+	// On Linux:   uses the fd we opened in Create().
+	key := &engine.Key{
+		Proxy:    proxyURL,
+		Device:   tunDevice(adp),
+		MTU:      adapterMTU,
+		LogLevel: "warning",
+	}
+	engine.Insert(key)
+	engine.Start()
+	defer engine.Stop()
+	log.Println("tun2socks engine started")
+
+	// Brief pause for the interface to become visible to the OS
+	time.Sleep(1 * time.Second)
+
+	// ── 4. Configure IP, routes, DNS ──────────────────────────────────────
 	if err := adp.ConfigureIP(adapterIP, adapterCIDR, adapterMTU); err != nil {
 		log.Fatalf("ConfigureIP: %v", err)
 	}
@@ -53,10 +70,9 @@ func main() {
 		log.Fatalf("AddRoutes: %v", err)
 	}
 
-	// ── 3. DNS relay ───────────────────────────────────────────────────────
+	// ── 5. DNS relay ───────────────────────────────────────────────────────
 	dns := NewDNSRelay(dnsListen, socksAddr)
 	if err := dns.Start(); err != nil {
-		// Fallback: try 127.0.0.1:53
 		log.Printf("DNS relay on %s failed (%v), trying 127.0.0.1:53", dnsListen, err)
 		dns = NewDNSRelay("127.0.0.1:53", socksAddr)
 		if err2 := dns.Start(); err2 != nil {
@@ -69,23 +85,14 @@ func main() {
 		log.Printf("SetDNS warning: %v (continuing)", err)
 	}
 
-	// ── 4. tun2socks engine ────────────────────────────────────────────────
-	key := &engine.Key{
-		Proxy:   proxyAddr,
-		Device:  tunDevice(adp),
-		LogLevel: "warning",
-	}
-	engine.Insert(key)
-	defer engine.Stop()
+	log.Println("Tunnel up. Ctrl+C to stop.")
 
-	log.Println("Tunnel up — traffic routed via phone.")
-
-	// ── 5. Wait for signal ─────────────────────────────────────────────────
+	// ── 6. Wait for signal ─────────────────────────────────────────────────
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()
 
 	log.Println("Shutting down — restoring routes and DNS...")
-	// defers run in LIFO: engine.Stop → dns.Stop → adp.Cleanup → adb.RemoveForward
+	// defers run LIFO: dns.Stop → adp.Cleanup → engine.Stop → adb.RemoveForward
 }
