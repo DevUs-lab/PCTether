@@ -1,0 +1,22 @@
+# Android build outputs
+android/app/build/
+android/.gradle/
+android/local.properties
+*.apk
+
+# Go build outputs
+pctether/pctether
+pctether/pctether.exe
+
+# Screenshots (temp test artifacts)
+screen*.png
+
+# Gradle caches
+.gradle/
+
+# IDE
+.idea/
+*.iml
+
+# Build logs
+android/*.log
