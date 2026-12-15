@@ -7,6 +7,8 @@ android/local.properties
 # Go build outputs
 pctether/pctether
 pctether/pctether.exe
+pctether/pctether_linux_amd64
+pctether/pctether_linux_arm64
 
 # Screenshots (temp test artifacts)
 screen*.png

@@ -4,8 +4,9 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
-	"os/exec"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -17,9 +18,12 @@ const (
 )
 
 // LinuxTunAdapter implements Adapter using /dev/net/tun.
+// Requires CAP_NET_ADMIN (run as root or with sudo).
 type LinuxTunAdapter struct {
-	name string
-	fd   int
+	name            string
+	fd              int
+	resolveCtlOK    bool   // true if resolvectl was used for DNS
+	resolvConfOrig  []byte // original /etc/resolv.conf if we edited it
 }
 
 func NewAdapter() Adapter { return &LinuxTunAdapter{} }
@@ -32,10 +36,9 @@ func (a *LinuxTunAdapter) Create(name string) error {
 		return fmt.Errorf("open %s: %w", tunPath, err)
 	}
 
-	// struct ifreq: first 16 bytes = name, next 2 = flags
+	// ifreq: first 16 bytes = interface name, offset 16 = IFF_TUN | IFF_NO_PI
 	var ifr [40]byte
 	copy(ifr[:ifNameMax-1], name)
-	// IFF_TUN | IFF_NO_PI
 	*(*uint16)(unsafe.Pointer(&ifr[ifNameMax])) = unix.IFF_TUN | unix.IFF_NO_PI
 
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd),
@@ -49,7 +52,9 @@ func (a *LinuxTunAdapter) Create(name string) error {
 }
 
 func (a *LinuxTunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
-	run("ip", "link", "set", a.name, "mtu", fmt.Sprint(mtu), "up")
+	if err := run("ip", "link", "set", a.name, "mtu", fmt.Sprint(mtu), "up"); err != nil {
+		return err
+	}
 	return run("ip", "addr", "add", ip+"/"+cidr, "dev", a.name)
 }
 
@@ -61,15 +66,38 @@ func (a *LinuxTunAdapter) AddRoutes() error {
 }
 
 func (a *LinuxTunAdapter) SetDNS(relayIP string) error {
-	// Try systemd-resolved first; fall back to /etc/resolv.conf
-	err := run("resolvectl", "dns", a.name, relayIP)
-	if err == nil {
-		_ = run("resolvectl", "domain", a.name, "~.")
-		return nil
+	// Primary: systemd-resolved (available on Ubuntu 18+, Fedora, etc.)
+	if err := run("resolvectl", "dns", a.name, relayIP); err == nil {
+		if err2 := run("resolvectl", "domain", a.name, "~."); err2 == nil {
+			a.resolveCtlOK = true
+			log.Printf("DNS set via resolvectl: %s on %s", relayIP, a.name)
+			return nil
+		}
 	}
-	// Fallback: prepend nameserver to resolv.conf
-	// (Cleanup restores the original.)
-	return nil
+
+	// Fallback: prepend to /etc/resolv.conf and save original
+	log.Printf("resolvectl not available, editing /etc/resolv.conf")
+	orig, err := os.ReadFile("/etc/resolv.conf")
+	if err != nil {
+		return fmt.Errorf("read resolv.conf: %w", err)
+	}
+	a.resolvConfOrig = orig
+
+	newConf := "nameserver " + relayIP + "\n" + string(orig)
+	// Remove any existing lines pointing at our relay so we don't duplicate
+	lines := strings.Split(newConf, "\n")
+	seen := false
+	var out []string
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "nameserver "+relayIP {
+			if seen {
+				continue
+			}
+			seen = true
+		}
+		out = append(out, l)
+	}
+	return os.WriteFile("/etc/resolv.conf", []byte(strings.Join(out, "\n")), 0644)
 }
 
 func (a *LinuxTunAdapter) FD() uintptr { return uintptr(a.fd) }
@@ -79,15 +107,15 @@ func (a *LinuxTunAdapter) Cleanup() {
 		unix.Close(a.fd)
 		a.fd = 0
 	}
+
 	_ = run("ip", "route", "del", "0.0.0.0/1", "dev", a.name)
 	_ = run("ip", "route", "del", "128.0.0.0/1", "dev", a.name)
 	_ = run("ip", "link", "del", a.name)
-}
 
-func run(name string, args ...string) error {
-	out, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%s %v: %s", name, args, out)
+	// Restore DNS
+	if a.resolveCtlOK {
+		_ = run("resolvectl", "revert", a.name)
+	} else if a.resolvConfOrig != nil {
+		_ = os.WriteFile("/etc/resolv.conf", a.resolvConfOrig, 0644)
 	}
-	return nil
 }
