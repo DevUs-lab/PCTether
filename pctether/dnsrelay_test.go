@@ -15,8 +15,19 @@ import (
 //   - The LinkBridge app is running on the phone with SOCKS5 server started
 //   - adb forward tcp:1080 tcp:1080 is active on the PC
 func TestDNSRelayResolvesExampleCom(t *testing.T) {
-	const listenAddr = "127.0.0.1:15353" // unprivileged port for testing
-	const proxyAddr  = "127.0.0.1:1080"
+	testDNSRelay(t, "example.com", "127.0.0.1:15353")
+}
+
+// TestDNSRelayResolvesMsftConnectTest verifies the relay resolves
+// www.msftconnecttest.com — the domain Windows uses for the taskbar
+// "Internet" / "No Internet" detection.
+func TestDNSRelayResolvesMsftConnectTest(t *testing.T) {
+	testDNSRelay(t, "www.msftconnecttest.com", "127.0.0.1:15355")
+}
+
+func testDNSRelay(t *testing.T, domain, listenAddr string) {
+	t.Helper()
+	const proxyAddr = "127.0.0.1:1080"
 
 	relay := NewDNSRelay(listenAddr, proxyAddr)
 	if err := relay.Start(); err != nil {
@@ -24,14 +35,11 @@ func TestDNSRelayResolvesExampleCom(t *testing.T) {
 	}
 	defer relay.Stop()
 
-	// Brief pause for the UDP listener to bind
 	time.Sleep(100 * time.Millisecond)
 
-	// Use net.Resolver pointing at our relay
 	r := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			// Always dial our relay regardless of what address the resolver wants
 			return net.Dial("udp", listenAddr)
 		},
 	}
@@ -39,12 +47,12 @@ func TestDNSRelayResolvesExampleCom(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	addrs, err := r.LookupHost(ctx, "example.com")
+	addrs, err := r.LookupHost(ctx, domain)
 	if err != nil {
-		t.Fatalf("LookupHost example.com via DNS relay: %v", err)
+		t.Fatalf("LookupHost %s via DNS relay: %v", domain, err)
 	}
 	if len(addrs) == 0 {
-		t.Fatal("LookupHost returned empty result")
+		t.Fatalf("LookupHost %s returned empty result", domain)
 	}
-	t.Logf("example.com → %v", addrs)
+	t.Logf("%s → %v", domain, addrs)
 }

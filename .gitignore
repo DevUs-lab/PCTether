@@ -27,3 +27,6 @@ pctether/*.log
 
 pctether/pctether.exe
 pctether/pctether
+
+# Wintun DLL (download from wintun.net)
+pctether/wintun.dll
