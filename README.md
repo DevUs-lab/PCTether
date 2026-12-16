@@ -296,8 +296,13 @@ On bash/Git Bash with `make` available: `make all`, `make test`.
   against a live phone over USB in the development environment.
 - Go code builds for Windows amd64 and Linux amd64/arm64; `go vet ./...`
   passes.
-- Phase 3 and Phase 4 full-tunnel tests require root/Administrator and must be
-  run with the scripts above on the target OS.
+- Phase 4 (Windows full tunnel) **verified live** on Windows 10: adapter,
+  IP/MTU/metrics/DNS, routes, best-route selection, DNS lookups, HTTP/HTTPS,
+  external IP, `connecttest.txt` (`Microsoft Connect Test`), TCP local endpoint
+  `10.1.19.2`, and cleanup checks all passed. Stop real PdaNet before testing
+  because it uses the same `10.1.19.2/24` subnet and adapter IP.
+- Phase 3 (Linux full tunnel) requires a Linux root host and has not been
+  run yet; use `test_phase3_linux.sh` on the target machine.
 - Phase 6 benchmark numbers are not recorded yet; `pctether/bench_results.md`
   stays marked pending until all three modes are measured under identical
   conditions.

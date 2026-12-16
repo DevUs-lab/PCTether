@@ -230,7 +230,11 @@ TUN device and its routes disappear with the process, but a fallback edit to
 
 - DNS relay tests pass against the live phone proxy.
 - Windows and Linux cross-builds and `go vet ./...` pass.
-- Windows full-tunnel Phase 4 and Linux Phase 3 tests need Administrator/root
-  and have not been executed in the current development environment; run the
-  scripts above to verify on target machines.
+- Phase 4 (Windows full tunnel) **verified live** on Windows 10: all checks
+  passed (adapter/IP/DNS/routes/best route, DNS lookups, HTTP/HTTPS, external
+  IP, taskbar connectivity probe, local endpoint `10.1.19.2`) and cleanup
+  removed the adapter, routes and DNS settings. Stop real PdaNet while testing
+  because it uses the same `10.1.19.2/24` subnet and adapter IP.
+- Phase 3 (Linux) still needs a Linux root host; run `test_phase3_linux.sh`
+  there.
 - Phase 6 results are pending; see `bench_results.md`.

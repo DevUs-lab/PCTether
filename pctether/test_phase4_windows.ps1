@@ -26,6 +26,18 @@ if ($CheckCleanup) {
         Fail "Routes still bound to $IFACE"
     }
     Pass "No routes left on $IFACE"
+    $tunnelRoutes = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.NextHop -eq $GATEWAY_IP }
+    if ($tunnelRoutes) {
+        Fail "Routes via tunnel gateway $GATEWAY_IP still exist"
+    }
+    Pass "No routes left via tunnel gateway $GATEWAY_IP"
+    $dnsLeft = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.ServerAddresses -contains $ADAPTER_IP }
+    if ($dnsLeft) {
+        Fail "DNS still points at $ADAPTER_IP on: $(($dnsLeft.InterfaceAlias) -join ', ')"
+    }
+    Pass "No adapter DNS points at tunnel relay $ADAPTER_IP"
     exit 0
 }
 
@@ -113,11 +125,13 @@ Pass "Split routes 0.0.0.0/1 and 128.0.0.0/1 present"
 
 # Best-route selection must choose PCTether
 $best = Find-NetRoute -RemoteIPAddress "1.1.1.1" -ErrorAction Stop
-$route = $best | Where-Object { $_.DestinationPrefix -eq "0.0.0.0/0" } | Select-Object -First 1
+$route = $best | Where-Object {
+    $_.DestinationPrefix -in @("0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1")
+} | Select-Object -First 1
 if (-not $route -or $route.InterfaceAlias -ne $IFACE) {
-    Fail "Best route to 1.1.1.1 uses '$($route.InterfaceAlias)', expected $IFACE (is PdaNet/another VPN still active?)"
+    Fail "Best route to 1.1.1.1 uses '$($route.InterfaceAlias)' (prefix '$($route.DestinationPrefix)'), expected $IFACE (is PdaNet/another VPN still active?)"
 }
-Pass "PCTether is the best route to the internet"
+Pass "PCTether is the best route to the internet (prefix $($route.DestinationPrefix), next hop $($route.NextHop))"
 
 # 6. adb forward
 adb forward tcp:1080 tcp:1080 | Out-Null
@@ -135,7 +149,8 @@ try {
 }
 try {
     $ms = Resolve-DnsName www.msftconnecttest.com -Type A -ErrorAction Stop
-    Pass "DNS www.msftconnecttest.com -> $($ms[0].IPAddress)"
+    $msIP = ($ms | Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress
+    Pass "DNS www.msftconnecttest.com -> $msIP"
 } catch {
     Fail "DNS www.msftconnecttest.com failed: $_"
 }
