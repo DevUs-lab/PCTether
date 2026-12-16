@@ -27,24 +27,15 @@ func (a *WintunAdapter) Create(name string) error {
 }
 
 // ConfigureIP sets a static IPv4 address on the Wintun interface.
-// Must be called after engine.Start() has brought the interface up.
-// Uses "netsh interface ipv4 set address" which replaces any existing
-// static IP (including the 169.254.x.x that wintun assigns at creation).
+// Uses Windows IP Helper API (AddIPAddress) which works on Wintun layer-3
+// adapters where netsh/PowerShell fail with "already exists".
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
 	mask := cidrToMask(cidr)
-
-	// "set address" replaces whatever is there — works even when adapter
-	// already has a static APIPA from wintun initialization.
-	err := run("netsh", "interface", "ipv4", "set", "address",
-		"name="+a.name,
-		"source=static",
-		"address="+ip,
-		"mask="+mask,
-		"gateway=10.1.19.1")
-	if err != nil && strings.Contains(err.Error(), "already") {
-		return nil // already set correctly
+	err := setIPViaIPHelper(a.name, ip, mask, "10.1.19.1")
+	if err != nil {
+		return fmt.Errorf("setIPViaIPHelper: %w", err)
 	}
-	return err
+	return nil
 }
 
 // AddRoutes installs the split-default routes with metric 1 so they win
