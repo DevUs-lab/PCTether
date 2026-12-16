@@ -24,24 +24,24 @@ $hasOurIP = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -Erro
 Write-Host "INFO  10.1.19.2 present: $(if ($hasOurIP) { 'YES' } else { 'NO' })"
 
 if (-not $hasOurIP) {
-    Write-Host "INFO  Setting $ADAPTER_IP via netsh..."
+    Write-Host "INFO  Setting $ADAPTER_IP via netsh set address..."
     Set-NetIPInterface -InterfaceAlias $IFACE -Dhcp Disabled -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 500
 
-    $r1 = netsh interface ipv4 add address name="$IFACE" address=$ADAPTER_IP mask=255.255.255.0 gateway=10.1.19.1 gwmetric=1 2>&1
-    Write-Host "INFO  netsh add result: $r1"
+    # "set address" replaces whatever static IP is already there (including 169.254.x.x from wintun)
+    $r1 = netsh interface ipv4 set address name="$IFACE" source=static address=$ADAPTER_IP mask=255.255.255.0 gateway=10.1.19.1 2>&1
+    Write-Host "INFO  netsh result: $r1"
     Start-Sleep -Milliseconds 800
 
     $check = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
-    if (-not $check) {
-        # netsh add failed — try delete all then add
-        Write-Host "INFO  Trying delete-all then add..."
-        netsh interface ipv4 set address name="$IFACE" source=static address=$ADAPTER_IP mask=255.255.255.0 gateway=10.1.19.1 2>&1 | Out-Null
-        Start-Sleep -Seconds 1
-        $check2 = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
-        if (-not $check2) { Fail "Could not set $ADAPTER_IP on $IFACE. Try running: netsh interface ipv4 set address name=PCTether source=static address=10.1.19.2 mask=255.255.255.0 gateway=10.1.19.1" }
+    if ($check) {
+        Pass "IP $ADAPTER_IP/24 set"
+    } else {
+        # Verify via netsh show (PS cmdlets sometimes lag)
+        $show = netsh interface ipv4 show addresses "$IFACE" 2>&1
+        Write-Host "INFO  netsh show: $show"
+        if ($show -match "10\.1\.19\.2") { Pass "IP $ADAPTER_IP/24 set (verified via netsh)" }
+        else { Fail "Could not set $ADAPTER_IP on $IFACE. netsh output: $show" }
     }
-    Pass "IP $ADAPTER_IP/24 configured"
 } else {
     Pass "IP $ADAPTER_IP/24 already set"
 }

@@ -28,28 +28,21 @@ func (a *WintunAdapter) Create(name string) error {
 
 // ConfigureIP sets a static IPv4 address on the Wintun interface.
 // Must be called after engine.Start() has brought the interface up.
+// Uses "netsh interface ipv4 set address" which replaces any existing
+// static IP (including the 169.254.x.x that wintun assigns at creation).
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
-	prefix := cidrToPrefix(cidr)
+	mask := cidrToMask(cidr)
 
-	// Step 1: disable DHCP/APIPA so Windows stops auto-assigning 169.254.x.x
-	_ = runPS(fmt.Sprintf(
-		`Set-NetIPInterface -InterfaceAlias '%s' -Dhcp Disabled -ErrorAction SilentlyContinue`,
-		a.name))
-
-	// Step 2: remove any existing IPv4 addresses (ignore errors)
-	_ = runPS(fmt.Sprintf(
-		`Get-NetIPAddress -InterfaceAlias '%s' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue`,
-		a.name))
-
-	// Brief pause so removal propagates
-	time.Sleep(300 * time.Millisecond)
-
-	// Step 3: set our static IP
-	err := runPS(fmt.Sprintf(
-		`New-NetIPAddress -InterfaceAlias '%s' -IPAddress '%s' -PrefixLength %s -DefaultGateway '10.1.19.1' -ErrorAction Stop`,
-		a.name, ip, prefix))
-	if err != nil && (strings.Contains(err.Error(), "already") || strings.Contains(err.Error(), "duplicate")) {
-		return nil
+	// "set address" replaces whatever is there — works even when adapter
+	// already has a static APIPA from wintun initialization.
+	err := run("netsh", "interface", "ipv4", "set", "address",
+		"name="+a.name,
+		"source=static",
+		"address="+ip,
+		"mask="+mask,
+		"gateway=10.1.19.1")
+	if err != nil && strings.Contains(err.Error(), "already") {
+		return nil // already set correctly
 	}
 	return err
 }
@@ -77,9 +70,11 @@ func (a *WintunAdapter) AddRoutes() error {
 
 // SetDNS sets the adapter's DNS server to our relay IP.
 func (a *WintunAdapter) SetDNS(relayIP string) error {
-	return runPS(fmt.Sprintf(
-		`Set-DnsClientServerAddress -InterfaceAlias '%s' -ServerAddresses '%s' -ErrorAction Stop`,
-		a.name, relayIP))
+	return run("netsh", "interface", "ipv4", "set", "dns",
+		"name="+a.name,
+		"source=static",
+		"address="+relayIP,
+		"register=none")
 }
 
 // FD is not used on Windows (tun2socks owns the Wintun session).
@@ -94,9 +89,8 @@ func (a *WintunAdapter) Cleanup() {
 	a.cleaned = true
 	_ = run("route", "delete", "0.0.0.0", "mask", "128.0.0.0")
 	_ = run("route", "delete", "128.0.0.0", "mask", "128.0.0.0")
-	_ = runPS(fmt.Sprintf(
-		`Set-DnsClientServerAddress -InterfaceAlias '%s' -ResetServerAddresses -ErrorAction SilentlyContinue`,
-		a.name))
+	_ = run("netsh", "interface", "ipv4", "set", "dns",
+		"name="+a.name, "source=dhcp")
 }
 
 // getInterfaceIndex returns the Windows interface index for the named adapter.
