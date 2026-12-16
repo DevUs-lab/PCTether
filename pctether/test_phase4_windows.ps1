@@ -48,8 +48,18 @@ while ($waited -lt 15) {
 if (-not $nic) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Fail "Adapter $IFACE not created after 15s" }
 Pass "Adapter $IFACE created"
 
-$gotIP = $nic.IPv4Address.IPAddress
-if ($gotIP -ne $ADAPTER_IP) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Fail "IP mismatch: got $gotIP want $ADAPTER_IP" }
+# Wait up to 10 more seconds for IP to be assigned
+$gotIP = ""
+$ipWait = 0
+while ($ipWait -lt 10) {
+    $nic2 = Get-NetIPConfiguration -InterfaceAlias $IFACE -ErrorAction SilentlyContinue
+    $gotIP = ($nic2.IPv4Address | Where-Object { $_.IPAddress -ne $null } | Select-Object -First 1).IPAddress
+    if ($gotIP -eq $ADAPTER_IP) { break }
+    Start-Sleep -Seconds 1
+    $ipWait++
+    Write-Host "  Waiting for IP... ($ipWait s) current: '$gotIP'"
+}
+if ($gotIP -ne $ADAPTER_IP) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Fail "IP mismatch: got '$gotIP' want $ADAPTER_IP" }
 Pass "IP $ADAPTER_IP/24 configured"
 
 Write-Host ""
