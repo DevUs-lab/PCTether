@@ -28,22 +28,24 @@ func (a *WintunAdapter) Create(name string) error {
 
 // ConfigureIP sets a static IPv4 address on the Wintun interface.
 // Must be called after engine.Start() has brought the interface up.
-// Uses New-NetIPAddress (PowerShell) which works reliably in elevated processes.
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
 	prefix := cidrToPrefix(cidr)
-	// Remove any existing IP first (ignore error if none)
-	_ = runPS(fmt.Sprintf(
-		`Remove-NetIPAddress -InterfaceAlias '%s' -Confirm:$false -ErrorAction SilentlyContinue`,
-		a.name))
-	// Remove existing gateway
-	_ = runPS(fmt.Sprintf(
-		`Remove-NetRoute -InterfaceAlias '%s' -Confirm:$false -ErrorAction SilentlyContinue`,
-		a.name))
-	// Set static IP
-	if err := runPS(fmt.Sprintf(
+	// Try New-NetIPAddress first; if it fails with "already exists" use Set-NetIPAddress
+	err := runPS(fmt.Sprintf(
 		`New-NetIPAddress -InterfaceAlias '%s' -IPAddress '%s' -PrefixLength %s -DefaultGateway '10.1.19.1' -ErrorAction Stop`,
-		a.name, ip, prefix)); err != nil {
-		return fmt.Errorf("New-NetIPAddress: %w", err)
+		a.name, ip, prefix))
+	if err != nil {
+		if strings.Contains(err.Error(), "already") || strings.Contains(err.Error(), "duplicate") {
+			// Already set correctly — not an error
+			return nil
+		}
+		// Try Set-NetIPAddress as fallback
+		err2 := runPS(fmt.Sprintf(
+			`Set-NetIPAddress -InterfaceAlias '%s' -IPAddress '%s' -PrefixLength %s -ErrorAction Stop`,
+			a.name, ip, prefix))
+		if err2 != nil {
+			return fmt.Errorf("ConfigureIP: %w (also tried Set: %v)", err, err2)
+		}
 	}
 	return nil
 }

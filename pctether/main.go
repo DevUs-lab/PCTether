@@ -103,10 +103,10 @@ func cmdUp(quietStart bool) {
 
 	// 4. IP / routes
 	if err := adp.ConfigureIP(adapterIP, adapterCIDR, adapterMTU); err != nil {
-		log.Fatalf("ConfigureIP: %v", err)
+		log.Printf("ConfigureIP warning: %v (continuing)", err)
 	}
 	if err := adp.AddRoutes(); err != nil {
-		log.Fatalf("AddRoutes: %v", err)
+		log.Printf("AddRoutes warning: %v (continuing)", err)
 	}
 
 	// 5. DNS relay
