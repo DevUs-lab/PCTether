@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -28,11 +29,19 @@ type DNSRelay struct {
 	listenAddr string
 	proxyAddr  string
 
-	mu    sync.RWMutex
-	cache map[string]cacheEntry
+	mu         sync.RWMutex
+	cache      map[string]cacheEntry
+	queryCount int64
+	cacheHits  int64
 
 	conn *net.UDPConn
 }
+
+// QueryCount returns total DNS queries handled.
+func (r *DNSRelay) QueryCount() int64 { return atomic.LoadInt64(&r.queryCount) }
+
+// CacheHits returns number of queries answered from cache.
+func (r *DNSRelay) CacheHits() int64 { return atomic.LoadInt64(&r.cacheHits) }
 
 type cacheEntry struct {
 	response []byte
@@ -86,19 +95,19 @@ func (r *DNSRelay) loop() {
 }
 
 func (r *DNSRelay) handleQuery(query []byte, client *net.UDPAddr) {
-	// Drop UPnP (UDP 1900) and NetBIOS (137/138) — they can't reach here
-	// but check query length sanity.
 	if len(query) < 12 {
 		return
 	}
+	atomic.AddInt64(&r.queryCount, 1)
 
-	cacheKey := string(query[2:]) // skip 2-byte ID, rest is the question
+	cacheKey := string(query[2:]) // skip 2-byte ID
 
 	// Check cache
 	r.mu.RLock()
 	entry, hit := r.cache[cacheKey]
 	r.mu.RUnlock()
 	if hit && time.Now().Before(entry.expires) {
+		atomic.AddInt64(&r.cacheHits, 1)
 		// Patch the ID from the original query into the cached response
 		resp := make([]byte, len(entry.response))
 		copy(resp, entry.response)

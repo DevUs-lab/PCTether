@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,15 +21,56 @@ const (
 	proxyURL    = "socks5://127.0.0.1:1080"
 	dnsListen   = "10.1.19.2:53"
 	socksAddr   = "127.0.0.1:1080"
+
+	// Auto-connect poll interval
+	pollInterval = 3 * time.Second
+	// Stats print interval in 'up' mode
+	statsInterval = 10 * time.Second
 )
 
 func main() {
 	log.SetFlags(log.Ltime | log.Lmsgprefix)
 	log.SetPrefix("[pctether] ")
 
-	// ── 1. Find device and set up adb forward ─────────────────────────────
+	cmd := "up" // default command
+	if len(os.Args) >= 2 {
+		cmd = os.Args[1]
+	}
+
+	switch cmd {
+	case "up":
+		cmdUp(false)
+	case "auto":
+		cmdAuto()
+	case "status":
+		cmdStatus()
+	case "version":
+		fmt.Println("pctether v0.5.0 — LinkBridge PC client")
+	default:
+		fmt.Fprintf(os.Stderr, `pctether — LinkBridge USB tether client
+
+Usage:
+  pctether up      Start the tunnel (requires phone connected + LinkBridge running)
+  pctether auto    Watch for phone plug/unplug and start/stop automatically
+  pctether status  Show current tunnel status and byte counters
+  pctether version Print version
+
+Flags:
+  (none yet — single instance, single phone)
+`)
+		os.Exit(1)
+	}
+}
+
+// ── 'up' command ──────────────────────────────────────────────────────────────
+
+func cmdUp(quietStart bool) {
+	if !quietStart {
+		log.Println("Starting tunnel...")
+	}
+
+	// 1. ADB forward
 	adb := &ADBManager{}
-	log.Println("Waiting for ADB device...")
 	if err := adb.WaitForDevice(); err != nil {
 		log.Fatalf("ADB: %v", err)
 	}
@@ -35,19 +78,17 @@ func main() {
 	if err := adb.Forward(); err != nil {
 		log.Fatalf("ADB forward: %v", err)
 	}
-	log.Printf("adb forward %s %s — OK", forwardSpec, forwardSpec)
+	log.Printf("adb forward %s — OK", forwardSpec)
 	defer adb.RemoveForward()
 
-	// ── 2. Create adapter object (no-op on Windows, opens fd on Linux) ────
+	// 2. Adapter
 	adp := NewAdapter()
 	if err := adp.Create(adapterName); err != nil {
 		log.Fatalf("Create adapter: %v", err)
 	}
 	defer adp.Cleanup()
 
-	// ── 3. Start tun2socks engine ─────────────────────────────────────────
-	// On Windows: creates Wintun adapter named adapterName.
-	// On Linux:   uses the fd we opened in Create().
+	// 3. tun2socks engine
 	key := &engine.Key{
 		Proxy:    proxyURL,
 		Device:   tunDevice(adp),
@@ -58,11 +99,9 @@ func main() {
 	engine.Start()
 	defer engine.Stop()
 	log.Println("tun2socks engine started")
-
-	// Brief pause for the interface to become visible to the OS
 	time.Sleep(1 * time.Second)
 
-	// ── 4. Configure IP, routes, DNS ──────────────────────────────────────
+	// 4. IP / routes
 	if err := adp.ConfigureIP(adapterIP, adapterCIDR, adapterMTU); err != nil {
 		log.Fatalf("ConfigureIP: %v", err)
 	}
@@ -70,7 +109,7 @@ func main() {
 		log.Fatalf("AddRoutes: %v", err)
 	}
 
-	// ── 5. DNS relay ───────────────────────────────────────────────────────
+	// 5. DNS relay
 	dns := NewDNSRelay(dnsListen, socksAddr)
 	if err := dns.Start(); err != nil {
 		log.Printf("DNS relay on %s failed (%v), trying 127.0.0.1:53", dnsListen, err)
@@ -85,14 +124,149 @@ func main() {
 		log.Printf("SetDNS warning: %v (continuing)", err)
 	}
 
-	log.Println("Tunnel up. Ctrl+C to stop.")
+	// Write state file so 'status' can read it
+	writeState("running", adb.DeviceSerial())
+	defer writeState("stopped", "")
 
-	// ── 6. Wait for signal ─────────────────────────────────────────────────
+	log.Printf("Tunnel UP — %s  proxy %s  dns %s",
+		adapterIP+"/"+adapterCIDR, socksAddr, dnsListen)
+	log.Println("Press Ctrl+C to stop.")
+
+	// 6. Stats printer
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	<-ctx.Done()
 
+	go func() {
+		t := time.NewTicker(statsInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				printStats(dns)
+			}
+		}
+	}()
+
+	// 7. Watch for device disconnect — stop tunnel if phone unplugs
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pollInterval):
+				if _, err := findDevice(); err != nil {
+					log.Println("Phone disconnected — stopping tunnel")
+					stop()
+					return
+				}
+			}
+		}
+	}()
+
+	<-ctx.Done()
+	printStats(dns)
 	log.Println("Shutting down — restoring routes and DNS...")
-	// defers run LIFO: dns.Stop → adp.Cleanup → engine.Stop → adb.RemoveForward
+}
+
+// ── 'auto' command ────────────────────────────────────────────────────────────
+
+func cmdAuto() {
+	log.Println("Auto-connect mode — watching for phone...")
+	log.Println("Press Ctrl+C to exit.")
+
+	var tunnelRunning atomic.Bool
+
+	ctx, stop := signal.NotifyContext(context.Background(),
+		os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pollInterval):
+		}
+
+		_, err := findDevice()
+		phonePresent := err == nil
+
+		if phonePresent && !tunnelRunning.Load() {
+			log.Println("Phone detected — starting tunnel")
+			tunnelRunning.Store(true)
+			go func() {
+				defer tunnelRunning.Store(false)
+				cmdUp(true)
+				log.Println("Tunnel stopped — waiting for phone reconnect...")
+			}()
+		}
+		// If phone disappeared, cmdUp's internal watcher already called stop()
+		// and tunnelRunning will reset to false via the defer above.
+	}
+}
+
+// ── 'status' command ──────────────────────────────────────────────────────────
+
+func cmdStatus() {
+	state, device := readState()
+	fmt.Printf("Status:  %s\n", state)
+	if device != "" {
+		fmt.Printf("Device:  %s\n", device)
+	}
+	fmt.Printf("Adapter: %s  %s/%s\n", adapterName, adapterIP, adapterCIDR)
+	fmt.Printf("Proxy:   %s\n", socksAddr)
+	fmt.Printf("DNS:     %s → 8.8.8.8:53 via SOCKS5\n", dnsListen)
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+func printStats(dns *DNSRelay) {
+	log.Printf("Stats — DNS queries served: %d  cache hits: %d",
+		dns.QueryCount(), dns.CacheHits())
+}
+
+// stateFile stores a one-line status for 'pctether status'
+func stateFile() string {
+	return os.TempDir() + "/pctether.state"
+}
+
+func writeState(status, device string) {
+	content := fmt.Sprintf("%s\n%s\n", status, device)
+	_ = os.WriteFile(stateFile(), []byte(content), 0644)
+}
+
+func readState() (status, device string) {
+	data, err := os.ReadFile(stateFile())
+	if err != nil {
+		return "stopped", ""
+	}
+	lines := splitLines(string(data))
+	if len(lines) >= 1 {
+		status = lines[0]
+	}
+	if len(lines) >= 2 {
+		device = lines[1]
+	}
+	return
+}
+
+func splitLines(s string) []string {
+	var out []string
+	cur := ""
+	for _, c := range s {
+		if c == '\n' {
+			if cur != "" {
+				out = append(out, cur)
+			}
+			cur = ""
+		} else {
+			cur += string(c)
+		}
+	}
+	if cur != "" {
+		out = append(out, cur)
+	}
+	return out
 }
