@@ -75,15 +75,18 @@ func setIPViaMIB(adapterName, ip, maskStr string) error {
 	row.InterfaceLuid = luid
 	row.InterfaceIndex = ifIdx
 	row.OnLinkPrefixLength = uint8(ones)
-	row.PrefixOrigin = 1  // IpPrefixOriginManual
-	row.SuffixOrigin = 1  // IpSuffixOriginManual
+	row.PrefixOrigin = 1 // IpPrefixOriginManual
+	row.SuffixOrigin = 1 // IpSuffixOriginManual
 	row.ValidLifetime = 0xFFFFFFFF
 	row.PreferredLifetime = 0xFFFFFFFF
 	row.SkipAsSource = 0
+	// IpDadStatePreferred lets Windows treat the address as usable right away
+	// (optimistic DAD), matching the Wintun example for layer-3 adapters.
+	row.DadState = 4
 
 	// Set IPv4 address in the sockaddr union
 	// Family=AF_INET(2) at offset 0, then port(2), then addr(4)
-	row.Address.Family = 2 // AF_INET
+	row.Address.Family = 2                // AF_INET
 	copy(row.Address.data[2:6], parsedIP) // port(2 bytes) then addr(4 bytes)
 
 	r1, _, _ = procCreateUnicastIpAddressEntry.Call(uintptr(unsafe.Pointer(&row)))

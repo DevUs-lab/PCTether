@@ -10,7 +10,9 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -25,6 +27,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggle: Button
     private lateinit var tvStatus: TextView
     private lateinit var tvStats: TextView
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val statsTicker = object : Runnable {
+        override fun run() {
+            updateStats()
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -88,10 +98,12 @@ class MainActivity : AppCompatActivity() {
             Intent(this, Socks5Service::class.java),
             conn, Context.BIND_AUTO_CREATE
         )
+        uiHandler.post(statsTicker)
     }
 
     override fun onStop() {
         super.onStop()
+        uiHandler.removeCallbacks(statsTicker)
         unregisterReceiver(statusReceiver)
         if (bound) {
             unbindService(conn)
@@ -112,6 +124,12 @@ class MainActivity : AppCompatActivity() {
         val svc = service ?: return
         tvStatus.text  = if (svc.isRunning) "Status: running" else "Status: stopped"
         btnToggle.text = if (svc.isRunning) "Stop" else "Start"
+        updateStats()
+    }
+
+    private fun updateStats() {
+        val svc = service ?: return
+        tvStats.text = "↑ ${formatBytes(svc.bytesSent.get())}  ↓ ${formatBytes(svc.bytesReceived.get())}  connections: ${svc.activeConnections.get()}"
     }
 
     private fun requestNotificationPermission() {

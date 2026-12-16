@@ -1,114 +1,186 @@
 #Requires -RunAsAdministrator
-# Phase 4 test - run WHILE pctether.exe up is running in another Admin window.
-param()
+# Phase 4 test - run WHILE `.\pctether.exe up` is running in another Admin window.
+# Optional: after stopping pctether, run with -CheckCleanup to verify cleanup.
+param(
+    [switch]$CheckCleanup
+)
+
 $ErrorActionPreference = "Stop"
 
 $IFACE      = "PCTether"
 $ADAPTER_IP = "10.1.19.2"
+$GATEWAY_IP = "10.1.19.1"
 
 function Pass { param($msg) Write-Host "PASS  $msg" -ForegroundColor Green }
 function Fail { param($msg) Write-Host "FAIL  $msg" -ForegroundColor Red; exit 1 }
 
+if ($CheckCleanup) {
+    Write-Host ""
+    Write-Host "=== Phase 4 Cleanup Verification ===" -ForegroundColor Cyan
+    if (Get-NetAdapter -Name $IFACE -ErrorAction SilentlyContinue) {
+        Fail "Adapter $IFACE still exists after shutdown"
+    }
+    Pass "Adapter $IFACE removed"
+    $left = Get-NetRoute -InterfaceAlias $IFACE -ErrorAction SilentlyContinue
+    if ($left) {
+        Fail "Routes still bound to $IFACE"
+    }
+    Pass "No routes left on $IFACE"
+    exit 0
+}
+
+function Get-StatusCode {
+    param([string[]]$CurlArgs, [int]$TimeoutMs = 35000)
+    $log = [System.IO.Path]::GetTempFileName()
+    $p = Start-Process curl.exe -ArgumentList ($CurlArgs + @("-w", "%{http_code}")) `
+        -RedirectStandardOutput $log -NoNewWindow -PassThru
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        try { $p.Kill() } catch {}
+        Remove-Item $log -ErrorAction SilentlyContinue
+        return "TIMEOUT"
+    }
+    $code = (Get-Content $log -Raw -ErrorAction SilentlyContinue).Trim()
+    Remove-Item $log -ErrorAction SilentlyContinue
+    return $code
+}
+
+function Get-Body {
+    param([string[]]$CurlArgs, [int]$TimeoutMs = 35000)
+    $log = [System.IO.Path]::GetTempFileName()
+    $p = Start-Process curl.exe -ArgumentList $CurlArgs `
+        -RedirectStandardOutput $log -NoNewWindow -PassThru
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        try { $p.Kill() } catch {}
+        Remove-Item $log -ErrorAction SilentlyContinue
+        return ""
+    }
+    $body = (Get-Content $log -Raw -ErrorAction SilentlyContinue)
+    Remove-Item $log -ErrorAction SilentlyContinue
+    if ($null -eq $body) { return "" }
+    return $body.Trim()
+}
+
 Write-Host ""
-Write-Host "=== Phase 4 Test (pctether must be running in another window) ===" -ForegroundColor Cyan
+Write-Host "=== Phase 4 Test (pctether must be running in another Admin window) ===" -ForegroundColor Cyan
 Write-Host ""
 
-# 1. Adapter check
-Write-Host "INFO  Checking adapter..."
+# 1. Adapter
 $nic = Get-NetIPConfiguration -InterfaceAlias $IFACE -ErrorAction SilentlyContinue
-if (-not $nic) { Fail "Adapter $IFACE not found. Start: adb forward tcp:1080 tcp:1080 && .\pctether.exe up" }
+if (-not $nic) {
+    Fail "Adapter $IFACE not found. Run .\pctether.exe up in an elevated window first."
+}
 Pass "Adapter $IFACE exists"
 
-# 2. IP - check if 10.1.19.2 is already there
-$hasOurIP = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
-Write-Host "INFO  10.1.19.2 present: $(if ($hasOurIP) { 'YES' } else { 'NO' })"
+# 2. Static IP /24
+$ip = Get-NetIPAddress -InterfaceAlias $IFACE -AddressFamily IPv4 -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
+if (-not $ip -or $ip.PrefixLength -ne 24) {
+    Fail "IP $ADAPTER_IP/24 not configured on $IFACE (got: $($ip | Out-String))"
+}
+Pass "IP $ADAPTER_IP/24 configured"
 
-if (-not $hasOurIP) {
-    Write-Host "INFO  Setting $ADAPTER_IP via netsh set address..."
-    Set-NetIPInterface -InterfaceAlias $IFACE -Dhcp Disabled -ErrorAction SilentlyContinue
-
-    # "set address" replaces whatever static IP is already there (including 169.254.x.x from wintun)
-    $r1 = netsh interface ipv4 set address name="$IFACE" source=static address=$ADAPTER_IP mask=255.255.255.0 gateway=10.1.19.1 2>&1
-    Write-Host "INFO  netsh result: $r1"
-    Start-Sleep -Milliseconds 800
-
-    $check = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
-    if ($check) {
-        Pass "IP $ADAPTER_IP/24 set"
-    } else {
-        # Verify via netsh show (PS cmdlets sometimes lag)
-        $show = netsh interface ipv4 show addresses "$IFACE" 2>&1
-        Write-Host "INFO  netsh show: $show"
-        if ($show -match "10\.1\.19\.2") { Pass "IP $ADAPTER_IP/24 set (verified via netsh)" }
-        else { Fail "Could not set $ADAPTER_IP on $IFACE. netsh output: $show" }
-    }
+# 3. Interface metric and MTU
+$nii = Get-NetIPInterface -InterfaceAlias $IFACE -AddressFamily IPv4 -ErrorAction SilentlyContinue
+if (-not $nii) { Fail "Get-NetIPInterface returned nothing for $IFACE" }
+if ($nii.InterfaceMetric -le 25) {
+    Pass "Interface metric is low ($($nii.InterfaceMetric))"
 } else {
-    Pass "IP $ADAPTER_IP/24 already set"
+    Fail "Interface metric $($nii.InterfaceMetric) is not low enough"
 }
-
-# Set DNS on adapter
-Set-DnsClientServerAddress -InterfaceAlias $IFACE -ServerAddresses $ADAPTER_IP -ErrorAction SilentlyContinue
-
-# 3. Routes - add if missing
-$adpIdx = (Get-NetAdapter -Name $IFACE).ifIndex
-$r1 = Get-NetRoute -DestinationPrefix "0.0.0.0/1" -ErrorAction SilentlyContinue
-if (-not $r1) {
-    New-NetRoute -InterfaceIndex $adpIdx -DestinationPrefix "0.0.0.0/1" -NextHop "10.1.19.1" -RouteMetric 1 -ErrorAction SilentlyContinue
-    Write-Host "INFO  Added route 0.0.0.0/1"
+if ($nii.NlMtu -ne 1500) {
+    Fail "MTU is $($nii.NlMtu), expected 1500"
 }
-$r2 = Get-NetRoute -DestinationPrefix "128.0.0.0/1" -ErrorAction SilentlyContinue
-if (-not $r2) {
-    New-NetRoute -InterfaceIndex $adpIdx -DestinationPrefix "128.0.0.0/1" -NextHop "10.1.19.1" -RouteMetric 1 -ErrorAction SilentlyContinue
-    Write-Host "INFO  Added route 128.0.0.0/1"
-}
-Pass "Split-default routes present"
+Pass "MTU is 1500"
 
-# 4. adb forward
+# 4. DNS server points at the relay
+$dns = (Get-DnsClientServerAddress -InterfaceAlias $IFACE -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses
+if ($dns -notcontains $ADAPTER_IP) {
+    Fail "DNS on $IFACE is '$($dns -join ', ')', expected $ADAPTER_IP"
+}
+Pass "DNS server is $ADAPTER_IP"
+
+# 5. Routes: default gateway + split defaults
+$r0 = Get-NetRoute -InterfaceAlias $IFACE -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue
+if (-not $r0 -or $r0.NextHop -ne $GATEWAY_IP) {
+    Fail "Default route 0.0.0.0/0 via $GATEWAY_IP missing on $IFACE"
+}
+Pass "Default route 0.0.0.0/0 via $GATEWAY_IP on $IFACE"
+
+foreach ($prefix in @("0.0.0.0/1", "128.0.0.0/1")) {
+    $r = Get-NetRoute -InterfaceAlias $IFACE -DestinationPrefix $prefix -ErrorAction SilentlyContinue
+    if (-not $r) { Fail "Split route $prefix missing on $IFACE" }
+}
+Pass "Split routes 0.0.0.0/1 and 128.0.0.0/1 present"
+
+# Best-route selection must choose PCTether
+$best = Find-NetRoute -RemoteIPAddress "1.1.1.1" -ErrorAction Stop
+$route = $best | Where-Object { $_.DestinationPrefix -eq "0.0.0.0/0" } | Select-Object -First 1
+if (-not $route -or $route.InterfaceAlias -ne $IFACE) {
+    Fail "Best route to 1.1.1.1 uses '$($route.InterfaceAlias)', expected $IFACE (is PdaNet/another VPN still active?)"
+}
+Pass "PCTether is the best route to the internet"
+
+# 6. adb forward
 adb forward tcp:1080 tcp:1080 | Out-Null
 Pass "adb forward tcp:1080 tcp:1080"
 
 Write-Host ""
 Write-Host "=== Connectivity Tests ===" -ForegroundColor Cyan
 
-# 5. HTTPS
-Write-Host "INFO  Testing HTTPS..."
-$logH = "$env:TEMP\ph4_https.log"
-$ph = Start-Process curl.exe -ArgumentList "--noproxy * --max-time 30 -s -o NUL -w %{http_code} https://example.com" -RedirectStandardOutput $logH -NoNewWindow -PassThru
-$ph.WaitForExit(35000)
-$hCode = (Get-Content $logH -Raw -ErrorAction SilentlyContinue).Trim()
-if ($hCode -eq "200") { Pass "HTTPS example.com -> HTTP 200" }
-else { Fail "HTTPS example.com -> HTTP $hCode (tunnel not routing)" }
-
-# 6. External IP
-Write-Host "INFO  Checking external IP..."
-$logI = "$env:TEMP\ph4_ip.log"
-$pi = Start-Process curl.exe -ArgumentList "--noproxy * --max-time 30 -s https://ifconfig.me" -RedirectStandardOutput $logI -NoNewWindow -PassThru
-$pi.WaitForExit(35000)
-$extIP = (Get-Content $logI -Raw -ErrorAction SilentlyContinue).Trim()
-Pass "External IP: $extIP (should match phone IP)"
-
-Write-Host ""
-Write-Host "=== Windows Taskbar Internet Test ===" -ForegroundColor Cyan
-
-# 7. msftconnecttest DNS
-Write-Host "INFO  DNS: www.msftconnecttest.com..."
+# 7. DNS lookups (no proxy)
 try {
-    $rdns = Resolve-DnsName www.msftconnecttest.com -Type A -ErrorAction Stop
-    Pass "DNS www.msftconnecttest.com -> $($rdns[0].IPAddress)"
+    $ex = Resolve-DnsName example.com -Type A -ErrorAction Stop
+    Pass "DNS example.com -> $($ex[0].IPAddress)"
 } catch {
-    Fail "msftconnecttest DNS failed: $_"
+    Fail "DNS example.com failed: $_"
+}
+try {
+    $ms = Resolve-DnsName www.msftconnecttest.com -Type A -ErrorAction Stop
+    Pass "DNS www.msftconnecttest.com -> $($ms[0].IPAddress)"
+} catch {
+    Fail "DNS www.msftconnecttest.com failed: $_"
 }
 
-# 8. connecttest.txt
-Write-Host "INFO  HTTP connecttest.txt..."
-$logC = "$env:TEMP\ph4_ct.log"
-$pc = Start-Process curl.exe -ArgumentList "--noproxy * --max-time 30 -s -o $logC http://www.msftconnecttest.com/connecttest.txt" -NoNewWindow -PassThru
-$pc.WaitForExit(35000)
-$body = (Get-Content $logC -Raw -ErrorAction SilentlyContinue).Trim()
-if ($body -eq "Microsoft Connect Test") {
-    Pass "connecttest.txt correct - taskbar WILL show Internet"
+# 8. HTTPS
+$https = Get-StatusCode @("--noproxy", "*", "--max-time", "30", "-s", "-o", "NUL", "https://example.com")
+if ($https -eq "200") {
+    Pass "HTTPS example.com -> 200"
 } else {
-    Fail "connecttest.txt returned '$body' - not correct"
+    Fail "HTTPS example.com -> $https"
+}
+
+# 9. Plain HTTP (no proxy) - as requested by the plan
+$http = Get-StatusCode @("--noproxy", "*", "--max-time", "30", "-s", "-o", "NUL", "http://example.com")
+if ($http -eq "200") {
+    Pass "HTTP example.com -> 200"
+} else {
+    Fail "HTTP example.com -> $http"
+}
+
+# 10. External IP
+$extIP = Get-Body @("--noproxy", "*", "--max-time", "30", "-s", "https://ifconfig.me")
+if (-not $extIP) { Fail "Could not read external IP" }
+Pass "External IP: $extIP (should match phone's IP/VPN IP)"
+
+# 11. Windows taskbar internet detection
+$body = Get-Body @("--noproxy", "*", "--max-time", "30", "-s", "http://www.msftconnecttest.com/connecttest.txt")
+if ($body -eq "Microsoft Connect Test") {
+    Pass "connecttest.txt returned 'Microsoft Connect Test' (taskbar shows Internet)"
+} else {
+    Fail "connecttest.txt returned '$body'"
+}
+
+# 12. TCP probe local endpoint must be 10.1.19.2
+try {
+    $client = [System.Net.Sockets.TcpClient]::new()
+    $client.Connect("example.com", 80)
+    $localIP = $client.Client.LocalEndPoint.Address.IPAddressToString
+    $client.Close()
+    if ($localIP -ne $ADAPTER_IP) {
+        Fail "TCP probe local endpoint was $localIP, expected $ADAPTER_IP"
+    }
+    Pass "TCP probe local endpoint is $ADAPTER_IP"
+} catch {
+    Fail "TCP probe failed: $_"
 }
 
 Write-Host ""
@@ -116,4 +188,6 @@ Write-Host "=================================" -ForegroundColor Cyan
 Write-Host "Phase 4: ALL TESTS PASSED" -ForegroundColor Green
 Write-Host "=================================" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "Press Ctrl+C in the pctether window to stop the tunnel." -ForegroundColor Yellow
+Write-Host "Now test Ctrl+C in the pctether window (or run '.\pctether.exe down')," -ForegroundColor Yellow
+Write-Host "then run: .\test_phase4_windows.ps1 -CheckCleanup" -ForegroundColor Yellow
+Write-Host ""

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -17,18 +18,24 @@ type ADBManager struct {
 	deviceSerial string
 }
 
-// WaitForDevice blocks until a device is in 'device' state or timeout.
-func (m *ADBManager) WaitForDevice() error {
+// WaitForDevice blocks until a device is in 'device' state, ctx ends, or timeout.
+func (m *ADBManager) WaitForDevice(ctx context.Context) error {
 	deadline := time.Now().Add(maxWait)
-	for time.Now().Before(deadline) {
+	for {
 		serial, err := findDevice()
 		if err == nil {
 			m.deviceSerial = serial
 			return nil
 		}
-		time.Sleep(2 * time.Second)
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no ADB device in 'device' state after %s (check USB debugging and the RSA prompt): %w", maxWait, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
-	return fmt.Errorf("no ADB device found after %s", maxWait)
 }
 
 // Forward sets up adb forward tcp:1080 tcp:1080.
@@ -62,7 +69,7 @@ func (m *ADBManager) DeviceSerial() string { return m.deviceSerial }
 func findDevice() (string, error) {
 	out, err := exec.Command("adb", "devices").Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("adb devices: %w", err)
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)

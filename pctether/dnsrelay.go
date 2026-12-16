@@ -119,14 +119,36 @@ func (r *DNSRelay) handleQuery(query []byte, client *net.UDPAddr) {
 	resp, err := r.forwardTCP(query)
 	if err != nil {
 		log.Printf("DNS relay error: %v", err)
+		r.sendServFail(query, client)
 		return
 	}
 
 	// Cache with a 60-second TTL (regardless of the DNS TTL in the answer)
 	r.mu.Lock()
-	r.cache[cacheKey] = cacheEntry{response: resp, expires: time.Now().Add(60 * time.Second)}
+	now := time.Now()
+	if len(r.cache) > 1024 {
+		for k, e := range r.cache {
+			if now.After(e.expires) {
+				delete(r.cache, k)
+			}
+		}
+	}
+	r.cache[cacheKey] = cacheEntry{response: resp, expires: now.Add(60 * time.Second)}
 	r.mu.Unlock()
 
+	_, _ = r.conn.WriteToUDP(resp, client)
+}
+
+// sendServFail returns a minimal SERVFAIL response echoing the question so
+// clients fail fast instead of waiting for their resolver timeout.
+func (r *DNSRelay) sendServFail(query []byte, client *net.UDPAddr) {
+	if len(query) < 12 {
+		return
+	}
+	resp := make([]byte, len(query))
+	copy(resp, query)
+	resp[2] |= 0x80                // QR = response
+	resp[3] = (resp[3] & 0xF0) | 2 // RCODE = SERVFAIL
 	_, _ = r.conn.WriteToUDP(resp, client)
 }
 

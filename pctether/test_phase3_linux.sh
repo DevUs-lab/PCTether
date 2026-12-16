@@ -8,65 +8,75 @@
 set -euo pipefail
 
 BINARY="./pctether_linux_amd64"
-IFACE="PCTether"
+IFACE="tether0"
 ADAPTER_IP="10.1.19.2"
+PCTETHER_PID=""
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC} $1"; }
 fail() { echo -e "${RED}FAIL${NC} $1"; exit 1; }
+cleanup() {
+    if [[ -n "$PCTETHER_PID" ]] && kill -0 "$PCTETHER_PID" 2>/dev/null; then
+        kill "$PCTETHER_PID" 2>/dev/null || true
+        wait "$PCTETHER_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
 
 echo "=== Phase 3 Prerequisites ==="
 
-# adb device check
+if [[ $EUID -ne 0 ]]; then
+    fail "Run as root (sudo bash test_phase3_linux.sh)"
+fi
+
 if ! adb devices | grep -q $'\tdevice'; then
     fail "No ADB device found. Connect phone with USB debugging and start LinkBridge."
 fi
 pass "adb device connected"
 
-# adb forward
 adb forward tcp:1080 tcp:1080
 pass "adb forward tcp:1080 tcp:1080"
 
-# Quick SOCKS5 sanity
 if ! curl -s --socks5-hostname 127.0.0.1:1080 --max-time 10 https://example.com -o /dev/null; then
     fail "SOCKS5 proxy not responding. Is LinkBridge running on the phone?"
 fi
 pass "SOCKS5 proxy responding"
 
+ORIG_DEFAULT=$(ip route show default || true)
+ORIG_RESOLV=$(cat /etc/resolv.conf 2>/dev/null || true)
+
 echo ""
 echo "=== Starting pctether tunnel ==="
 
 chmod +x "$BINARY"
-
-# Start pctether in background, capture PID
-"$BINARY" &
+"$BINARY" up &
 PCTETHER_PID=$!
 echo "pctether PID: $PCTETHER_PID"
 
-# Give it 3 seconds to bring up the interface
-sleep 3
+for _ in $(seq 1 30); do
+    if ip link show "$IFACE" &>/dev/null && ip route show | grep -q "0.0.0.0/1 dev $IFACE"; then
+        break
+    fi
+    if ! kill -0 "$PCTETHER_PID" 2>/dev/null; then
+        fail "pctether exited before the tunnel came up"
+    fi
+    sleep 0.5
+done
 
-# Verify interface is up
 if ! ip link show "$IFACE" &>/dev/null; then
-    kill "$PCTETHER_PID" 2>/dev/null || true
     fail "Interface $IFACE not created"
 fi
 pass "Interface $IFACE created"
 
-# Verify IP address
 if ! ip addr show "$IFACE" | grep -q "$ADAPTER_IP"; then
-    kill "$PCTETHER_PID" 2>/dev/null || true
     fail "IP $ADAPTER_IP not configured on $IFACE"
 fi
 pass "IP $ADAPTER_IP/24 configured"
 
-# Verify split-default routes
-if ! ip route show | grep -q "0.0.0.0/1"; then
-    kill "$PCTETHER_PID" 2>/dev/null || true
+if ! ip route show | grep -q "0.0.0.0/1 dev $IFACE"; then
     fail "Split-default route 0.0.0.0/1 not found"
 fi
-if ! ip route show | grep -q "128.0.0.0/1"; then
-    kill "$PCTETHER_PID" 2>/dev/null || true
+if ! ip route show | grep -q "128.0.0.0/1 dev $IFACE"; then
     fail "Split-default route 128.0.0.0/1 not found"
 fi
 pass "Split-default routes installed"
@@ -74,47 +84,50 @@ pass "Split-default routes installed"
 echo ""
 echo "=== Phase 3 Connectivity Tests ==="
 
-# Test: DNS lookup (no proxy env vars set)
 echo "Testing DNS (nslookup example.com)..."
 if ! nslookup example.com 2>&1 | grep -q "Address:"; then
-    kill "$PCTETHER_PID" 2>/dev/null || true
     fail "DNS lookup failed"
 fi
 pass "nslookup example.com"
 
-# Test: HTTPS (no proxy env vars)
 echo "Testing HTTPS (curl https://example.com)..."
 if ! curl -s --noproxy "*" --max-time 15 https://example.com -o /dev/null; then
-    kill "$PCTETHER_PID" 2>/dev/null || true
     fail "HTTPS to example.com failed"
 fi
 pass "curl https://example.com"
 
-# Test: external IP shows phone's IP
 echo "Testing external IP via ifconfig.me..."
 EXT_IP=$(curl -s --noproxy "*" --max-time 15 https://ifconfig.me)
 echo "  External IP: $EXT_IP"
 if [[ -z "$EXT_IP" ]]; then
     fail "Could not get external IP"
 fi
-pass "External IP: $EXT_IP (should match phone's IP)"
+pass "External IP: $EXT_IP (should match phone's IP/VPN IP)"
+
+echo ""
+echo "=== CLI status ==="
+STATUS_OUT=$("$BINARY" status)
+echo "$STATUS_OUT"
+if ! echo "$STATUS_OUT" | grep -q "^Status:  running"; then
+    fail "pctether status did not report running"
+fi
+pass "pctether status reports running"
 
 echo ""
 echo "=== Stopping pctether ==="
-kill "$PCTETHER_PID"
+"$BINARY" down || true
 wait "$PCTETHER_PID" 2>/dev/null || true
-sleep 2
+PCTETHER_PID=""
+sleep 1
 
 echo ""
 echo "=== Phase 3 Cleanup Verification ==="
 
-# Verify interface is gone
 if ip link show "$IFACE" &>/dev/null; then
     fail "Interface $IFACE still exists after shutdown"
 fi
 pass "Interface $IFACE removed"
 
-# Verify split-default routes are gone
 if ip route show | grep -q "0.0.0.0/1 dev $IFACE"; then
     fail "Route 0.0.0.0/1 still present"
 fi
@@ -122,6 +135,16 @@ if ip route show | grep -q "128.0.0.0/1 dev $IFACE"; then
     fail "Route 128.0.0.0/1 still present"
 fi
 pass "Split-default routes removed"
+
+if [[ "$(ip route show default || true)" != "$ORIG_DEFAULT" ]]; then
+    fail "Original default route changed"
+fi
+pass "Original default route unchanged"
+
+if [[ "$(cat /etc/resolv.conf 2>/dev/null || true)" != "$ORIG_RESOLV" ]]; then
+    fail "/etc/resolv.conf was not restored"
+fi
+pass "/etc/resolv.conf restored (or untouched via resolvectl)"
 
 echo ""
 echo "=================================="

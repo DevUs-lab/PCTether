@@ -2,93 +2,145 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
-	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/xjasonlyu/tun2socks/v2/engine"
+	"github.com/xjasonlyu/tun2socks/v2/tunnel/statistic"
 )
 
 const (
-	adapterName = "PCTether"
 	adapterIP   = "10.1.19.2"
+	gatewayIP   = "10.1.19.1"
 	adapterCIDR = "24"
 	adapterMTU  = 1500
 	proxyURL    = "socks5://127.0.0.1:1080"
 	dnsListen   = "10.1.19.2:53"
+	dnsFallback = "127.0.0.1:53"
 	socksAddr   = "127.0.0.1:1080"
 
-	// Auto-connect poll interval
-	pollInterval = 3 * time.Second
-	// Stats print interval in 'up' mode
+	// Auto-connect / device-disconnect poll interval.
+	pollInterval = 2 * time.Second
+	// Stats print interval in 'up' mode.
 	statsInterval = 10 * time.Second
+	// Time to wait for the phone SOCKS5 server after adb forward.
+	proxyWait = 5 * time.Second
+	clientVer = "v0.6.0"
 )
+
+var errPhoneDisconnected = errors.New("phone disconnected")
 
 func main() {
 	log.SetFlags(log.Ltime | log.Lmsgprefix)
 	log.SetPrefix("[pctether] ")
 
-	cmd := "up" // default command
+	cmd := "up"
 	if len(os.Args) >= 2 {
 		cmd = os.Args[1]
 	}
 
 	switch cmd {
 	case "up":
-		cmdUp(false)
+		if err := cmdUp(); err != nil {
+			log.Printf("Error: %v", err)
+			os.Exit(1)
+		}
+	case "down":
+		if err := cmdDown(); err != nil {
+			log.Printf("Error: %v", err)
+			os.Exit(1)
+		}
 	case "auto":
 		cmdAuto()
 	case "status":
 		cmdStatus()
 	case "version":
-		fmt.Println("pctether v0.5.0 — LinkBridge PC client")
+		fmt.Printf("pctether %s - LinkBridge PC client\n", clientVer)
+	case "help", "-h", "--help":
+		usage(os.Stdout)
 	default:
-		fmt.Fprintf(os.Stderr, `pctether — LinkBridge USB tether client
+		usage(os.Stderr)
+		os.Exit(2)
+	}
+}
+
+func usage(w *os.File) {
+	fmt.Fprintf(w, `pctether - LinkBridge USB tether client
 
 Usage:
-  pctether up      Start the tunnel (requires phone connected + LinkBridge running)
-  pctether auto    Watch for phone plug/unplug and start/stop automatically
-  pctether status  Show current tunnel status and byte counters
-  pctether version Print version
+  pctether up       Start the tunnel (needs phone connected + LinkBridge running)
+  pctether down     Stop a running tunnel cleanly
+  pctether status   Show tunnel status and usage counters
+  pctether auto     Watch for phone plug/unplug and start/stop automatically
+  pctether version  Print version
 
-Flags:
-  (none yet — single instance, single phone)
+Requirements:
+  Windows: Administrator shell + wintun.dll next to pctether.exe
+  Linux:   root or CAP_NET_ADMIN (/dev/net/tun)
+  Both:    adb in PATH, USB debugging enabled, LinkBridge app started on phone
 `)
-		os.Exit(1)
-	}
 }
 
 // ── 'up' command ──────────────────────────────────────────────────────────────
 
-func cmdUp(quietStart bool) {
-	if !quietStart {
+func cmdUp() error {
+	ctx, stop := signal.NotifyContext(context.Background(),
+		os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := ensureNotRunning(); err != nil {
+		return err
+	}
+	return runTunnel(ctx, false)
+}
+
+// runTunnel brings up the whole tunnel and blocks until ctx is cancelled,
+// the control server receives 'down', or the phone is unplugged.
+// All cleanup is handled by deferred calls, including on error/panic.
+func runTunnel(ctx context.Context, quiet bool) (retErr error) {
+	if err := ensureNotRunning(); err != nil {
+		return err
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	ctl, err := newControlServer(cancel)
+	if err != nil {
+		return fmt.Errorf("control server: %w", err)
+	}
+	if err := ctl.start(); err != nil {
+		return fmt.Errorf("control server: %w", err)
+	}
+	defer ctl.close()
+
+	if !quiet {
 		log.Println("Starting tunnel...")
 	}
 
-	// 1. ADB forward
+	// 1. Wait for the phone over ADB.
 	adb := &ADBManager{}
-	if err := adb.WaitForDevice(); err != nil {
-		log.Fatalf("ADB: %v", err)
+	if err := adb.WaitForDevice(runCtx); err != nil {
+		return err
 	}
+	ctl.setDevice(adb.DeviceSerial())
 	log.Printf("Device: %s", adb.DeviceSerial())
-	if err := adb.Forward(); err != nil {
-		log.Fatalf("ADB forward: %v", err)
-	}
-	log.Printf("adb forward %s — OK", forwardSpec)
-	defer adb.RemoveForward()
 
-	// 2. Adapter
+	// 2. Create/validate the TUN/virtual adapter.
 	adp := NewAdapter()
 	if err := adp.Create(adapterName); err != nil {
-		log.Fatalf("Create adapter: %v", err)
+		return fmt.Errorf("create adapter: %w", err)
 	}
-	defer adp.Cleanup()
 
-	// 3. tun2socks engine
+	// 3. Start tun2socks. engine.Start() exits on fatal startup errors;
+	// at this point no routes, DNS or adb forward have been touched yet.
 	key := &engine.Key{
 		Proxy:    proxyURL,
 		Device:   tunDevice(adp),
@@ -97,202 +149,281 @@ func cmdUp(quietStart bool) {
 	}
 	engine.Insert(key)
 	engine.Start()
-	defer engine.Stop()
-	log.Println("tun2socks engine started")
-	time.Sleep(1 * time.Second)
 
-	// 4. IP / routes
+	// Everything below is cleaned up in reverse order on any return path.
+	var dns *DNSRelay
+	var forwardSet bool
+	engineStarted := true
+	defer func() {
+		ctl.setStatus("stopping")
+		if dns != nil {
+			dns.Stop()
+		}
+		// Adapter routes/DNS must be removed while the interface still exists.
+		adp.Cleanup()
+		if engineStarted {
+			engine.Stop()
+		}
+		if forwardSet {
+			adb.RemoveForward()
+		}
+	}()
+
+	statistic.DefaultManager.ResetStatistic()
+
+	// 4. adb forward tcp:1080 tcp:1080.
+	if err := adb.Forward(); err != nil {
+		return fmt.Errorf("adb forward: %w", err)
+	}
+	forwardSet = true
+	log.Printf("adb forward %s - OK", forwardSpec)
+
+	// 5. Make sure the phone-side SOCKS5 listener is actually reachable.
+	// A TCP connect alone is not enough: adb forward accepts connections
+	// locally and only then fails to reach the phone. Complete a SOCKS5
+	// no-auth greeting so `up` fails cleanly when the app is not started.
+	if err := waitForProxy(runCtx, socksAddr, proxyWait); err != nil {
+		return fmt.Errorf("phone SOCKS5 proxy unreachable at %s - start LinkBridge on the phone: %w",
+			socksAddr, err)
+	}
+
+	// 6. IP / routes.
 	if err := adp.ConfigureIP(adapterIP, adapterCIDR, adapterMTU); err != nil {
-		log.Printf("ConfigureIP warning: %v (continuing)", err)
+		return fmt.Errorf("configure IP: %w", err)
 	}
 	if err := adp.AddRoutes(); err != nil {
-		log.Printf("AddRoutes warning: %v (continuing)", err)
+		return fmt.Errorf("add routes: %w", err)
 	}
 
-	// 5. DNS relay — bind on 127.0.0.1:53 (always available, loopback bypasses TUN)
-	// We try the adapter IP first so the adapter's own DNS setting points there,
-	// but fall back to 127.0.0.1 immediately if it fails (IP not yet configured).
-	dnsBindAddr := dnsListen
-	dns := NewDNSRelay(dnsBindAddr, socksAddr)
-	if err := dns.Start(); err != nil {
-		log.Printf("DNS relay on %s failed (%v), falling back to 127.0.0.1:53", dnsBindAddr, err)
-		dnsBindAddr = "127.0.0.1:53"
-		dns = NewDNSRelay(dnsBindAddr, socksAddr)
-		if err2 := dns.Start(); err2 != nil {
-			log.Printf("DNS relay on 127.0.0.1:53 also failed (%v), trying :5353", err2)
-			dnsBindAddr = "127.0.0.1:5353"
-			dns = NewDNSRelay(dnsBindAddr, socksAddr)
-			if err3 := dns.Start(); err3 != nil {
-				log.Fatalf("DNS relay: %v", err3)
-			}
+	// 7. DNS relay. Prefer the adapter's own IP; fall back to 127.0.0.1:53.
+	// (A non-53 port cannot be advertised as a DNS server, so there is no
+	// 5353 fallback.)
+	var lastDNSerr error
+	var dnsAddr string
+	for _, addr := range []string{dnsListen, dnsFallback} {
+		relay := NewDNSRelay(addr, socksAddr)
+		if err := relay.Start(); err != nil {
+			lastDNSerr = err
+			log.Printf("DNS relay on %s failed: %v", addr, err)
+			continue
 		}
+		dns = relay
+		dnsAddr = addr
+		break
 	}
-	defer dns.Stop()
-
-	// Point the adapter's DNS at whatever address we bound on
-	dnsIP := dnsBindAddr
-	if idx := len(dnsBindAddr) - 1; dnsBindAddr[idx-2] == ':' || dnsBindAddr[idx-1] == ':' || dnsBindAddr[0:7] == "127.0.0" {
-		// strip port — take just the IP part
-		if host, _, err := splitHostPort(dnsBindAddr); err == nil {
-			dnsIP = host
-		}
+	if dns == nil {
+		return fmt.Errorf("start DNS relay: %w", lastDNSerr)
+	}
+	dnsIP, _, err := net.SplitHostPort(dnsAddr)
+	if err != nil {
+		return fmt.Errorf("DNS listen address %q: %w", dnsAddr, err)
 	}
 	if err := adp.SetDNS(dnsIP); err != nil {
-		log.Printf("SetDNS warning: %v (continuing)", err)
+		return fmt.Errorf("set DNS %s: %w", dnsIP, err)
 	}
+	ctl.setDNS(dnsAddr, dns)
+	ctl.setStatus("running")
 
-	// Write state file so 'status' can read it
-	writeState("running", adb.DeviceSerial())
-	defer writeState("stopped", "")
-
-	log.Printf("Tunnel UP — %s  proxy %s  dns %s",
-		adapterIP+"/"+adapterCIDR, socksAddr, dnsListen)
+	log.Printf("Tunnel UP - adapter %s (%s/%s)  proxy %s  dns %s -> %s over TCP/SOCKS5",
+		adapterName, adapterIP, adapterCIDR, socksAddr, dnsAddr, upstreamDNS)
 	log.Println("Press Ctrl+C to stop.")
 
-	// 6. Stats printer
-	ctx, stop := signal.NotifyContext(context.Background(),
-		os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+	// 8. Periodic usage stats.
 	go func() {
 		t := time.NewTicker(statsInterval)
 		defer t.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				return
 			case <-t.C:
-				printStats(dns)
+				printStats(ctl)
 			}
 		}
 	}()
 
-	// 7. Watch for device disconnect — stop tunnel if phone unplugs
+	// 9. Watch for the phone being unplugged.
+	phoneGone := make(chan struct{})
 	go func() {
+		t := time.NewTicker(pollInterval)
+		defer t.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				return
-			case <-time.After(pollInterval):
+			case <-t.C:
 				if _, err := findDevice(); err != nil {
-					log.Println("Phone disconnected — stopping tunnel")
-					stop()
+					close(phoneGone)
+					cancel()
 					return
 				}
 			}
 		}
 	}()
 
-	<-ctx.Done()
-	printStats(dns)
-	log.Println("Shutting down — restoring routes and DNS...")
+	<-runCtx.Done()
+
+	printStats(ctl)
+	select {
+	case <-phoneGone:
+		log.Println("Phone disconnected - stopping tunnel")
+		return errPhoneDisconnected
+	default:
+	}
+
+	if runCtx.Err() != nil {
+		log.Println("Shutting down - restoring routes and DNS...")
+	}
+	return nil
 }
 
 // ── 'auto' command ────────────────────────────────────────────────────────────
 
 func cmdAuto() {
-	log.Println("Auto-connect mode — watching for phone...")
-	log.Println("Press Ctrl+C to exit.")
-
-	var tunnelRunning atomic.Bool
-
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	log.Println("Auto-connect mode - watching for phone...")
+	log.Println("Press Ctrl+C to exit.")
+
 	for {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
-		case <-time.After(pollInterval):
 		}
 
-		_, err := findDevice()
-		phonePresent := err == nil
-
-		if phonePresent && !tunnelRunning.Load() {
-			log.Println("Phone detected — starting tunnel")
-			tunnelRunning.Store(true)
-			go func() {
-				defer tunnelRunning.Store(false)
-				cmdUp(true)
-				log.Println("Tunnel stopped — waiting for phone reconnect...")
-			}()
+		if _, err := findDevice(); err != nil {
+			if !sleepCtx(ctx, pollInterval) {
+				return
+			}
+			continue
 		}
-		// If phone disappeared, cmdUp's internal watcher already called stop()
-		// and tunnelRunning will reset to false via the defer above.
+
+		if err := ensureNotRunning(); err != nil {
+			log.Printf("%v - waiting", err)
+			if !sleepCtx(ctx, pollInterval) {
+				return
+			}
+			continue
+		}
+
+		log.Println("Phone detected - starting tunnel")
+		err := runTunnel(ctx, true)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, errPhoneDisconnected) {
+			log.Println("Tunnel stopped - waiting for phone to reconnect...")
+		} else if err != nil {
+			log.Printf("Tunnel stopped: %v - retrying in %s...", err, pollInterval)
+		} else {
+			log.Println("Tunnel stopped - waiting for phone...")
+		}
+		if !sleepCtx(ctx, pollInterval) {
+			return
+		}
 	}
 }
 
 // ── 'status' command ──────────────────────────────────────────────────────────
 
 func cmdStatus() {
-	state, device := readState()
-	fmt.Printf("Status:  %s\n", state)
-	if device != "" {
-		fmt.Printf("Device:  %s\n", device)
+	st, err := readStateFile()
+	if err != nil {
+		fmt.Println("Status:  stopped")
+		return
 	}
-	fmt.Printf("Adapter: %s  %s/%s\n", adapterName, adapterIP, adapterCIDR)
-	fmt.Printf("Proxy:   %s\n", socksAddr)
-	fmt.Printf("DNS:     %s → 8.8.8.8:53 via SOCKS5\n", dnsListen)
+	info, err := queryStatus(st)
+	if err != nil {
+		fmt.Println("Status:  stopped (stale state file)")
+		return
+	}
+	printStatus(info)
+}
+
+func printStatus(s StatusInfo) {
+	fmt.Printf("Status:  %s (pid %d, since %s)\n", s.Status, s.PID, s.StartedAt.Format("2006-01-02 15:04:05"))
+	if s.Device != "" {
+		fmt.Printf("Device:  %s\n", s.Device)
+	}
+	fmt.Printf("Adapter: %s  %s\n", s.Adapter, s.AdapterIP)
+	fmt.Printf("Proxy:   %s\n", s.Proxy)
+	fmt.Printf("DNS:     %s -> %s via TCP/SOCKS5\n", s.DNS, upstreamDNS)
+	fmt.Printf("Traffic: up %s  down %s  (active connections: %d)\n",
+		formatBytes(s.UploadTotal), formatBytes(s.DownloadTotal), s.ActiveConnections)
+	fmt.Printf("DNS:     queries %d  cache hits %d\n", s.DNSQueries, s.DNSCacheHits)
+}
+
+func printStats(ctl *controlServer) {
+	s := ctl.snapshot()
+	log.Printf("Stats - up %s  down %s  connections %d  DNS %d queries/%d cache hits",
+		formatBytes(s.UploadTotal), formatBytes(s.DownloadTotal),
+		s.ActiveConnections, s.DNSQueries, s.DNSCacheHits)
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-func printStats(dns *DNSRelay) {
-	log.Printf("Stats — DNS queries served: %d  cache hits: %d",
-		dns.QueryCount(), dns.CacheHits())
-}
-
-// stateFile stores a one-line status for 'pctether status'
-func stateFile() string {
-	return os.TempDir() + "/pctether.state"
-}
-
-func writeState(status, device string) {
-	content := fmt.Sprintf("%s\n%s\n", status, device)
-	_ = os.WriteFile(stateFile(), []byte(content), 0644)
-}
-
-func readState() (status, device string) {
-	data, err := os.ReadFile(stateFile())
-	if err != nil {
-		return "stopped", ""
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
-	lines := splitLines(string(data))
-	if len(lines) >= 1 {
-		status = lines[0]
-	}
-	if len(lines) >= 2 {
-		device = lines[1]
-	}
-	return
 }
 
-func splitHostPort(addr string) (host, port string, err error) {
-	for i := len(addr) - 1; i >= 0; i-- {
-		if addr[i] == ':' {
-			return addr[:i], addr[i+1:], nil
-		}
-	}
-	return addr, "", fmt.Errorf("no port in %q", addr)
-}
-
-func splitLines(s string) []string {
-	var out []string
-	cur := ""
-	for _, c := range s {
-		if c == '\n' {
-			if cur != "" {
-				out = append(out, cur)
+func waitForProxy(ctx context.Context, addr string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		d := net.Dialer{Timeout: 500 * time.Millisecond}
+		c, err := d.DialContext(ctx, "tcp", addr)
+		if err == nil {
+			lastErr = socks5Greeting(c)
+			_ = c.Close()
+			if lastErr == nil {
+				return nil
 			}
-			cur = ""
 		} else {
-			cur += string(c)
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			return lastErr
+		}
+		if !sleepCtx(ctx, 200*time.Millisecond) {
+			return ctx.Err()
 		}
 	}
-	if cur != "" {
-		out = append(out, cur)
+}
+
+// socks5Greeting performs the no-auth method negotiation to confirm the
+// listener on the other end really is the LinkBridge SOCKS5 app.
+func socks5Greeting(c net.Conn) error {
+	_ = c.SetDeadline(time.Now().Add(time.Second))
+	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
+		return fmt.Errorf("socks5 greeting write: %w", err)
 	}
-	return out
+	buf := make([]byte, 2)
+	if _, err := io.ReadFull(c, buf); err != nil {
+		return fmt.Errorf("socks5 greeting read: %w", err)
+	}
+	if buf[0] != 5 || buf[1] != 0 {
+		return fmt.Errorf("unexpected socks5 greeting reply %v", buf)
+	}
+	return nil
+}
+
+func formatBytes(n int64) string {
+	switch {
+	case n >= 1_000_000_000:
+		return fmt.Sprintf("%.1f GB", float64(n)/1_000_000_000)
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1f KB", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
 }

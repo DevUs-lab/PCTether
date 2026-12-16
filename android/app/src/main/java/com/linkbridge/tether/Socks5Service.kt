@@ -89,7 +89,10 @@ class Socks5Service : LifecycleService() {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
-                ss.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), PORT))
+                // Bind explicitly to IPv4 127.0.0.1. InetAddress.getLoopbackAddress()
+                // can resolve to IPv6 ::1 on Android, which adb forward tcp:1080
+                // (IPv4 loopback) cannot reach.
+                ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT))
                 serverSocket = ss
                 Log.i(TAG, "Listening on 127.0.0.1:$PORT")
                 broadcastStatus("running")
@@ -99,7 +102,11 @@ class Socks5Service : LifecycleService() {
                     launch { handleClient(client) }
                 }
             } catch (e: Exception) {
-                if (isRunning) Log.e(TAG, "Accept loop error: ${e.message}")
+                if (isRunning) {
+                    Log.e(TAG, "Accept loop error: ${e.message}")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             } finally {
                 isRunning = false
                 broadcastStatus("stopped")
@@ -122,6 +129,7 @@ class Socks5Service : LifecycleService() {
         activeConnections.incrementAndGet()
         try {
             client.soTimeout = IDLE_TIMEOUT_MS.toInt()
+            client.tcpNoDelay = true
             val inp = client.getInputStream()
             val out = client.getOutputStream()
 
@@ -189,14 +197,16 @@ class Socks5Service : LifecycleService() {
             try {
                 target = Socket()
                 target.soTimeout = IDLE_TIMEOUT_MS.toInt()
+                target.tcpNoDelay = true
                 target.connect(InetSocketAddress(destHost, destPort), 10_000)
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to connect to $destHost:$destPort — ${e.message}")
+                Log.w(TAG, "CONNECT fail $destHost:$destPort — ${e.message}")
                 sendReply(out, 5)   // Connection refused / host unreachable
                 return@withContext
             }
 
             sendReply(out, 0)   // Succeeded
+            Log.i(TAG, "CONNECT ok $destHost:$destPort")
 
             // --- Relay bytes ───────────────────────────────────────────────
             val t1 = launch {
@@ -211,7 +221,7 @@ class Socks5Service : LifecycleService() {
             }
             t1.join()
             t2.join()
-            Log.d(TAG, "Done $destHost:$destPort")
+            Log.i(TAG, "CLOSED $destHost:$destPort")
         } catch (e: Exception) {
             Log.w(TAG, "Client error: ${e.message}")
         } finally {
@@ -221,7 +231,7 @@ class Socks5Service : LifecycleService() {
     }
 
     private fun relay(src: InputStream, dst: OutputStream, counter: AtomicLong) {
-        val buf = ByteArray(32 * 1024)
+        val buf = ByteArray(64 * 1024)
         var n: Int
         while (src.read(buf).also { n = it } != -1) {
             dst.write(buf, 0, n)
