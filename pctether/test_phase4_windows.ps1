@@ -21,41 +21,32 @@ if (-not $nic) { Fail "Adapter $IFACE not found. Start pctether.exe up in anothe
 Pass "Adapter $IFACE exists"
 
 # 2. IP check - fix if wrong
-$curIP = ($nic.IPv4Address | Where-Object { $_.IPAddress -ne $null } | Select-Object -First 1).IPAddress
-Write-Host "INFO  Current IP: '$curIP'"
-if ($curIP -ne $ADAPTER_IP) {
+$curIP = (Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue).IPAddress
+Write-Host "INFO  10.1.19.2 present: $(if ($curIP) { 'YES' } else { 'NO' })"
+if (-not $curIP) {
     Write-Host "INFO  IP is '$curIP', fixing to $ADAPTER_IP..."
-    # Strategy: remove the APIPA address then immediately set ours,
-    # or change it in-place with Set-NetIPAddress
-    $existing = Get-NetIPAddress -InterfaceAlias $IFACE -AddressFamily IPv4 -ErrorAction SilentlyContinue
-    if ($existing) {
-        # Change existing address in-place (avoids race with APIPA re-assign)
-        try {
-            Set-NetIPAddress -InterfaceAlias $IFACE -IPAddress $existing.IPAddress `
-                -PrefixLength 24 -ErrorAction Stop
-            # That changes the prefix but not the actual IP — need to remove+add
-        } catch {}
-        # Remove all existing IPv4 addresses
-        Get-NetIPAddress -InterfaceAlias $IFACE -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            ForEach-Object { Remove-NetIPAddress -InputObject $_ -Confirm:$false -ErrorAction SilentlyContinue }
-    }
-    # Disable DHCP/APIPA on this interface first so Windows doesn't re-assign
+    # First disable DHCP so Windows stops fighting us
     Set-NetIPInterface -InterfaceAlias $IFACE -Dhcp Disabled -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 500
-    # Now add our static IP
-    try {
-        New-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP `
-            -PrefixLength 24 -DefaultGateway "10.1.19.1" -ErrorAction Stop
-        Pass "IP $ADAPTER_IP/24 set"
-    } catch {
-        # Last resort: netsh (sometimes works when PS cmdlets don't)
-        $r = netsh interface ip set address name=$IFACE static $ADAPTER_IP 255.255.255.0 10.1.19.1 2>&1
-        $check = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
-        if ($check) { Pass "IP $ADAPTER_IP/24 set via netsh" }
-        else { Fail "Could not set IP. Error: $_. netsh: $r" }
+    # Remove ALL existing IPv4 addresses one by one
+    Get-NetIPAddress -InterfaceAlias $IFACE -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object {
+        Write-Host "INFO  Removing $($_.IPAddress)..."
+        Remove-NetIPAddress -InterfaceAlias $IFACE -IPAddress $_.IPAddress -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 1
+    # Verify 10.1.19.2 is not already there (causes "already exists")
+    $already = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
+    if ($already) {
+        Pass "IP $ADAPTER_IP/24 already set (was hidden behind APIPA)"
+    } else {
+        try {
+            New-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -PrefixLength 24 -DefaultGateway "10.1.19.1" -ErrorAction Stop | Out-Null
+            Pass "IP $ADAPTER_IP/24 set successfully"
+        } catch {
+            Fail "Could not set IP: $_"
+        }
     }
 } else {
-    Pass "IP $ADAPTER_IP/24 already correct"
+    Pass "IP $ADAPTER_IP/24 already set"
 }
 
 # Set DNS on adapter
