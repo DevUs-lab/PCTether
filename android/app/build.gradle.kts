@@ -15,9 +15,19 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("linkbridge-release.keystore")
+            storePassword = "linkbridge123"
+            keyAlias = "linkbridge"
+            keyPassword = "linkbridge123"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
