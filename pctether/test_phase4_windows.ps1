@@ -45,10 +45,19 @@ Write-Host "=== Starting pctether ===" -ForegroundColor Cyan
 
 $proc = Start-Process -FilePath $BINARY -PassThru -WindowStyle Normal
 Write-Host "pctether PID: $($proc.Id)"
-Start-Sleep -Seconds 5
 
-# Adapter check
-$nic = Get-NetIPConfiguration -InterfaceAlias $IFACE -ErrorAction SilentlyContinue
+# Wait up to 15 seconds for the adapter to appear
+$nic = $null
+for ($i = 0; $i -lt 15; $i++) {
+    Start-Sleep -Seconds 1
+    # Check process hasn't crashed
+    if ($proc.HasExited) {
+        Fail "pctether exited early (code $($proc.ExitCode)) — check the pctether window for errors"
+    }
+    $nic = Get-NetIPConfiguration -InterfaceAlias $IFACE -ErrorAction SilentlyContinue
+    if ($nic) { break }
+    Write-Host "  Waiting for adapter... ($($i+1)s)"
+}
 if (-not $nic) { Stop-Process -Id $proc.Id -Force; Fail "Adapter $IFACE not found" }
 Pass "Adapter $IFACE created"
 

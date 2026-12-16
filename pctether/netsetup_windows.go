@@ -28,26 +28,37 @@ func (a *WintunAdapter) Create(name string) error {
 
 // ConfigureIP sets a static IPv4 address on the Wintun interface.
 // Must be called after engine.Start() has brought the interface up.
+// Ignores "object already exists" — happens when re-running after a crash.
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
 	mask := cidrToMask(cidr)
-	return run("netsh", "interface", "ip", "set", "address",
+	err := run("netsh", "interface", "ip", "set", "address",
 		"name="+a.name, "source=static",
 		"address="+ip, "mask="+mask, "gateway=10.1.19.1")
+	if err != nil && strings.Contains(err.Error(), "already exists") {
+		return nil // already configured — not an error
+	}
+	return err
 }
 
 // AddRoutes installs the split-default routes with metric 1 so they win
 // over the existing default route without deleting it.
+// Ignores "already exists" so re-running after a crash is safe.
 func (a *WintunAdapter) AddRoutes() error {
 	idx, err := getInterfaceIndex(a.name)
 	if err != nil {
 		return fmt.Errorf("getInterfaceIndex: %w", err)
 	}
-	if err := run("route", "add", "0.0.0.0", "mask", "128.0.0.0",
-		"10.1.19.1", "if", idx, "metric", "1"); err != nil {
+	err = run("route", "add", "0.0.0.0", "mask", "128.0.0.0",
+		"10.1.19.1", "if", idx, "metric", "1")
+	if err != nil && !strings.Contains(err.Error(), "already exists") {
 		return err
 	}
-	return run("route", "add", "128.0.0.0", "mask", "128.0.0.0",
+	err = run("route", "add", "128.0.0.0", "mask", "128.0.0.0",
 		"10.1.19.1", "if", idx, "metric", "1")
+	if err != nil && !strings.Contains(err.Error(), "already exists") {
+		return err
+	}
+	return nil
 }
 
 // SetDNS sets the adapter's DNS server to our relay IP.
