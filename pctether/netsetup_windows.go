@@ -28,16 +28,24 @@ func (a *WintunAdapter) Create(name string) error {
 
 // ConfigureIP sets a static IPv4 address on the Wintun interface.
 // Must be called after engine.Start() has brought the interface up.
-// Ignores "object already exists" — happens when re-running after a crash.
+// Uses New-NetIPAddress (PowerShell) which works reliably in elevated processes.
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
-	mask := cidrToMask(cidr)
-	err := run("netsh", "interface", "ip", "set", "address",
-		"name="+a.name, "source=static",
-		"address="+ip, "mask="+mask, "gateway=10.1.19.1")
-	if err != nil && strings.Contains(err.Error(), "already exists") {
-		return nil // already configured — not an error
+	prefix := cidrToPrefix(cidr)
+	// Remove any existing IP first (ignore error if none)
+	_ = runPS(fmt.Sprintf(
+		`Remove-NetIPAddress -InterfaceAlias '%s' -Confirm:$false -ErrorAction SilentlyContinue`,
+		a.name))
+	// Remove existing gateway
+	_ = runPS(fmt.Sprintf(
+		`Remove-NetRoute -InterfaceAlias '%s' -Confirm:$false -ErrorAction SilentlyContinue`,
+		a.name))
+	// Set static IP
+	if err := runPS(fmt.Sprintf(
+		`New-NetIPAddress -InterfaceAlias '%s' -IPAddress '%s' -PrefixLength %s -DefaultGateway '10.1.19.1' -ErrorAction Stop`,
+		a.name, ip, prefix)); err != nil {
+		return fmt.Errorf("New-NetIPAddress: %w", err)
 	}
-	return err
+	return nil
 }
 
 // AddRoutes installs the split-default routes with metric 1 so they win
@@ -63,8 +71,9 @@ func (a *WintunAdapter) AddRoutes() error {
 
 // SetDNS sets the adapter's DNS server to our relay IP.
 func (a *WintunAdapter) SetDNS(relayIP string) error {
-	return run("netsh", "interface", "ip", "set", "dns",
-		"name="+a.name, "source=static", "address="+relayIP, "register=none")
+	return runPS(fmt.Sprintf(
+		`Set-DnsClientServerAddress -InterfaceAlias '%s' -ServerAddresses '%s' -ErrorAction Stop`,
+		a.name, relayIP))
 }
 
 // FD is not used on Windows (tun2socks owns the Wintun session).
@@ -79,8 +88,9 @@ func (a *WintunAdapter) Cleanup() {
 	a.cleaned = true
 	_ = run("route", "delete", "0.0.0.0", "mask", "128.0.0.0")
 	_ = run("route", "delete", "128.0.0.0", "mask", "128.0.0.0")
-	_ = run("netsh", "interface", "ip", "set", "dns",
-		"name="+a.name, "source=dhcp")
+	_ = runPS(fmt.Sprintf(
+		`Set-DnsClientServerAddress -InterfaceAlias '%s' -ResetServerAddresses -ErrorAction SilentlyContinue`,
+		a.name))
 }
 
 // getInterfaceIndex returns the Windows interface index for the named adapter.
@@ -111,4 +121,16 @@ func cidrToMask(prefix string) string {
 		return m
 	}
 	return "255.255.255.0"
+}
+
+// cidrToPrefix returns the numeric prefix as-is (e.g. "24").
+func cidrToPrefix(cidr string) string { return cidr }
+
+// runPS runs a PowerShell command and returns any error.
+func runPS(cmd string) error {
+	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("powershell: %s: %w", strings.TrimSpace(string(out)), err)
+	}
+	return nil
 }
