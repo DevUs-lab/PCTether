@@ -30,24 +30,28 @@ func (a *WintunAdapter) Create(name string) error {
 // Must be called after engine.Start() has brought the interface up.
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
 	prefix := cidrToPrefix(cidr)
-	// Try New-NetIPAddress first; if it fails with "already exists" use Set-NetIPAddress
+
+	// Step 1: disable DHCP/APIPA so Windows stops auto-assigning 169.254.x.x
+	_ = runPS(fmt.Sprintf(
+		`Set-NetIPInterface -InterfaceAlias '%s' -Dhcp Disabled -ErrorAction SilentlyContinue`,
+		a.name))
+
+	// Step 2: remove any existing IPv4 addresses (ignore errors)
+	_ = runPS(fmt.Sprintf(
+		`Get-NetIPAddress -InterfaceAlias '%s' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue`,
+		a.name))
+
+	// Brief pause so removal propagates
+	time.Sleep(300 * time.Millisecond)
+
+	// Step 3: set our static IP
 	err := runPS(fmt.Sprintf(
 		`New-NetIPAddress -InterfaceAlias '%s' -IPAddress '%s' -PrefixLength %s -DefaultGateway '10.1.19.1' -ErrorAction Stop`,
 		a.name, ip, prefix))
-	if err != nil {
-		if strings.Contains(err.Error(), "already") || strings.Contains(err.Error(), "duplicate") {
-			// Already set correctly — not an error
-			return nil
-		}
-		// Try Set-NetIPAddress as fallback
-		err2 := runPS(fmt.Sprintf(
-			`Set-NetIPAddress -InterfaceAlias '%s' -IPAddress '%s' -PrefixLength %s -ErrorAction Stop`,
-			a.name, ip, prefix))
-		if err2 != nil {
-			return fmt.Errorf("ConfigureIP: %w (also tried Set: %v)", err, err2)
-		}
+	if err != nil && (strings.Contains(err.Error(), "already") || strings.Contains(err.Error(), "duplicate")) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 // AddRoutes installs the split-default routes with metric 1 so they win

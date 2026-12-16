@@ -24,14 +24,35 @@ Pass "Adapter $IFACE exists"
 $curIP = ($nic.IPv4Address | Where-Object { $_.IPAddress -ne $null } | Select-Object -First 1).IPAddress
 Write-Host "INFO  Current IP: '$curIP'"
 if ($curIP -ne $ADAPTER_IP) {
-    Write-Host "INFO  IP is '$curIP', not $ADAPTER_IP. Fixing now..."
+    Write-Host "INFO  IP is '$curIP', fixing to $ADAPTER_IP..."
+    # Strategy: remove the APIPA address then immediately set ours,
+    # or change it in-place with Set-NetIPAddress
+    $existing = Get-NetIPAddress -InterfaceAlias $IFACE -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    if ($existing) {
+        # Change existing address in-place (avoids race with APIPA re-assign)
+        try {
+            Set-NetIPAddress -InterfaceAlias $IFACE -IPAddress $existing.IPAddress `
+                -PrefixLength 24 -ErrorAction Stop
+            # That changes the prefix but not the actual IP — need to remove+add
+        } catch {}
+        # Remove all existing IPv4 addresses
+        Get-NetIPAddress -InterfaceAlias $IFACE -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-NetIPAddress -InputObject $_ -Confirm:$false -ErrorAction SilentlyContinue }
+    }
+    # Disable DHCP/APIPA on this interface first so Windows doesn't re-assign
+    Set-NetIPInterface -InterfaceAlias $IFACE -Dhcp Disabled -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+    # Now add our static IP
     try {
-        Remove-NetIPAddress -InterfaceAlias $IFACE -Confirm:$false -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
-        New-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -PrefixLength 24 -DefaultGateway "10.1.19.1" -ErrorAction Stop
+        New-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP `
+            -PrefixLength 24 -DefaultGateway "10.1.19.1" -ErrorAction Stop
         Pass "IP $ADAPTER_IP/24 set"
     } catch {
-        Fail "Could not set IP: $_"
+        # Last resort: netsh (sometimes works when PS cmdlets don't)
+        $r = netsh interface ip set address name=$IFACE static $ADAPTER_IP 255.255.255.0 10.1.19.1 2>&1
+        $check = Get-NetIPAddress -InterfaceAlias $IFACE -IPAddress $ADAPTER_IP -ErrorAction SilentlyContinue
+        if ($check) { Pass "IP $ADAPTER_IP/24 set via netsh" }
+        else { Fail "Could not set IP. Error: $_. netsh: $r" }
     }
 } else {
     Pass "IP $ADAPTER_IP/24 already correct"
