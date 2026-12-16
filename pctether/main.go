@@ -109,18 +109,35 @@ func cmdUp(quietStart bool) {
 		log.Printf("AddRoutes warning: %v (continuing)", err)
 	}
 
-	// 5. DNS relay
-	dns := NewDNSRelay(dnsListen, socksAddr)
+	// 5. DNS relay — bind on 127.0.0.1:53 (always available, loopback bypasses TUN)
+	// We try the adapter IP first so the adapter's own DNS setting points there,
+	// but fall back to 127.0.0.1 immediately if it fails (IP not yet configured).
+	dnsBindAddr := dnsListen
+	dns := NewDNSRelay(dnsBindAddr, socksAddr)
 	if err := dns.Start(); err != nil {
-		log.Printf("DNS relay on %s failed (%v), trying 127.0.0.1:53", dnsListen, err)
-		dns = NewDNSRelay("127.0.0.1:53", socksAddr)
+		log.Printf("DNS relay on %s failed (%v), falling back to 127.0.0.1:53", dnsBindAddr, err)
+		dnsBindAddr = "127.0.0.1:53"
+		dns = NewDNSRelay(dnsBindAddr, socksAddr)
 		if err2 := dns.Start(); err2 != nil {
-			log.Fatalf("DNS relay: %v", err2)
+			log.Printf("DNS relay on 127.0.0.1:53 also failed (%v), trying :5353", err2)
+			dnsBindAddr = "127.0.0.1:5353"
+			dns = NewDNSRelay(dnsBindAddr, socksAddr)
+			if err3 := dns.Start(); err3 != nil {
+				log.Fatalf("DNS relay: %v", err3)
+			}
 		}
 	}
 	defer dns.Stop()
 
-	if err := adp.SetDNS(adapterIP); err != nil {
+	// Point the adapter's DNS at whatever address we bound on
+	dnsIP := dnsBindAddr
+	if idx := len(dnsBindAddr) - 1; dnsBindAddr[idx-2] == ':' || dnsBindAddr[idx-1] == ':' || dnsBindAddr[0:7] == "127.0.0" {
+		// strip port — take just the IP part
+		if host, _, err := splitHostPort(dnsBindAddr); err == nil {
+			dnsIP = host
+		}
+	}
+	if err := adp.SetDNS(dnsIP); err != nil {
 		log.Printf("SetDNS warning: %v (continuing)", err)
 	}
 
@@ -250,6 +267,15 @@ func readState() (status, device string) {
 		device = lines[1]
 	}
 	return
+}
+
+func splitHostPort(addr string) (host, port string, err error) {
+	for i := len(addr) - 1; i >= 0; i-- {
+		if addr[i] == ':' {
+			return addr[:i], addr[i+1:], nil
+		}
+	}
+	return addr, "", fmt.Errorf("no port in %q", addr)
 }
 
 func splitLines(s string) []string {
