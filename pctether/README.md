@@ -235,6 +235,16 @@ TUN device and its routes disappear with the process, but a fallback edit to
   IP, taskbar connectivity probe, local endpoint `10.1.19.2`) and cleanup
   removed the adapter, routes and DNS settings. Stop real PdaNet while testing
   because it uses the same `10.1.19.2/24` subnet and adapter IP.
+- Phase 5 (CLI + auto-connect) **verified live** on Windows 10 with PdaNet
+  stopped: `up`, `status`, `down` and cleanup passed; `auto` started the
+  tunnel, detected an unplug (simulated by making `adb devices` report no
+  device, the same polling path as a cable unplug), cleaned up fully, started
+  again after reconnect, and cleaned up again. Physical cable removal was not
+  separately repeated.
 - Phase 3 (Linux) still needs a Linux root host; run `test_phase3_linux.sh`
   there.
-- Phase 6 results are pending; see `bench_results.md`.
+- Phase 6 measured on 2026-12-17 (Infinix X6837 LTE, no VPN; 1 MB payload,
+  45 s timeout because the 100 MB URL returned 403 and the link was ~0.8 Mbps):
+  phone alone 0.13 MB/s, PdaNet 0.09 MB/s, LinkBridge 0.12 MB/s (peak 0.17);
+  all in the same narrow range, dominated by the phone link. See
+  `bench_results.md` for per-run tables and measurement notes.

@@ -301,11 +301,19 @@ On bash/Git Bash with `make` available: `make all`, `make test`.
   external IP, `connecttest.txt` (`Microsoft Connect Test`), TCP local endpoint
   `10.1.19.2`, and cleanup checks all passed. Stop real PdaNet before testing
   because it uses the same `10.1.19.2/24` subnet and adapter IP.
+- Phase 5 (CLI + auto-connect) **verified live** on Windows 10 with PdaNet
+  stopped: `up`, `status`, `down` and cleanup passed; `auto` started the
+  tunnel, detected an unplug (simulated by making `adb devices` report no
+  device, the same polling path as a cable unplug), cleaned up fully, started
+  again after reconnect, and cleaned up again. Physical cable removal was not
+  separately repeated.
 - Phase 3 (Linux full tunnel) requires a Linux root host and has not been
   run yet; use `test_phase3_linux.sh` on the target machine.
-- Phase 6 benchmark numbers are not recorded yet; `pctether/bench_results.md`
-  stays marked pending until all three modes are measured under identical
-  conditions.
+- Phase 6 benchmark was measured on 2026-12-17 (same phone/place/time/VPN-off
+  state, 3 runs each, 1 MB payload because the 100 MB Cloudflare URL returned
+  403 and the LTE link was ~0.8 Mbps): phone alone 0.13 MB/s, PdaNet
+  0.09 MB/s, LinkBridge 0.12 MB/s - all within noise, dominated by the slow
+  phone link. Details are in `pctether/bench_results.md`.
 
 ## Project layout
 

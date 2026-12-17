@@ -10,11 +10,14 @@
 param(
     [ValidateSet("linkbridge","pdanet","phone")]
     [string]$Mode = "linkbridge",
-    [int]$Runs = 3
+    [int]$Runs = 3,
+    # Payload size per run. Default 100 MB; use a smaller size on slow links.
+    [long]$Bytes = 104857600,
+    [int]$TimeoutSec = 120
 )
 
 $ResultFile = Join-Path $PSScriptRoot "bench_results.md"
-$LargeFileUrl = "https://speed.cloudflare.com/__down?bytes=104857600"   # 100 MB file
+$LargeFileUrl = "https://speed.cloudflare.com/__down?bytes=$Bytes"
 
 function Write-Result { param($line)
     Write-Host $line
@@ -53,20 +56,21 @@ $avgLatency = [math]::Round(($latencies | Measure-Object -Average).Average, 0)
 # -- Download speed ($Runs runs of 100 MB file) -------------------------------
 $speeds = @()
 for ($i = 1; $i -le $Runs; $i++) {
-    Write-Host "  Run $i/$Runs - downloading 100 MB..."
+    Write-Host "  Run $i/$Runs - downloading $([math]::Round($Bytes / 1MB, 2)) MB..."
     $tmpFile = "$env:TEMP\bench_${Mode}_$i.bin"
 
     $elapsed = (Measure-Command {
-        curl.exe --noproxy "*" --max-time 120 -s -o $tmpFile $LargeFileUrl 2>$null
+        curl.exe --noproxy "*" --max-time $TimeoutSec -s -o $tmpFile $LargeFileUrl 2>$null
     }).TotalSeconds
 
     $bytes = if (Test-Path $tmpFile) { (Get-Item $tmpFile).Length } else { 0 }
     Remove-Item $tmpFile -ErrorAction SilentlyContinue
 
-    if ($bytes -gt 1MB -and $elapsed -gt 0) {
+    if ($bytes -gt 100KB -and $elapsed -gt 0) {
         $mbps = [math]::Round(($bytes / 1MB) / $elapsed, 2)
         $speeds += $mbps
-        Write-Result "| $i | $mbps | $avgLatency | |"
+        $note = if ($bytes -lt $Bytes) { "partial ($([math]::Round($bytes / 1MB, 2)) MB in ${TimeoutSec}s)" } else { "" }
+        Write-Result "| $i | $mbps | $avgLatency | $note |"
     } else {
         Write-Result "| $i | FAIL | $avgLatency | download failed |"
     }
