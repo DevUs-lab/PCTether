@@ -14,6 +14,8 @@ import (
 	"golang.zx2c4.com/wintun"
 )
 
+const adapterName = "PCTether"
+
 // WintunAdapter implements Adapter for Windows.
 // We create the Wintun adapter OURSELVES (before tun2socks),
 // set the IP via CreateUnicastIpAddressEntry, then pass the

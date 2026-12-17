@@ -16,16 +16,26 @@ client). Repository: <https://github.com/DevUs-lab/PCTether>
 
 ### Where to get the files
 
-- **GitHub:** <https://github.com/DevUs-lab/PCTether>
-  (Releases page: <https://github.com/DevUs-lab/PCTether/releases>. If no
-  release files are uploaded yet, use the local build outputs below or build
-  from source as described in [Build from source](#build-from-source).)
-- **APK after building:** `android\app\build\outputs\apk\debug\app-debug.apk`
-  (or `release\app-release.apk`)
-- **Windows client:** `pctether\pctether.exe` + `pctether\wintun.dll`
-- **Linux client:** `pctether\pctether_linux_amd64` (or `pctether_linux_arm64`)
-- **Icons:** `pctether-icons\windows\pctether.ico` and
-  `pctether-icons\linux\`
+Download everything from the **Releases page**:
+<https://github.com/DevUs-lab/PCTether/releases/latest>
+
+PCTether has two parts: the **phone app** (Android) and the **PC client**
+(Windows or Linux). Install the phone app first, then the PC client.
+
+| Device | Download this file |
+|--------|--------------------|
+| Android phone | `PCTether-v0.1.0-android.apk` |
+| Windows PC (64-bit) | `PCTether-v0.1.0-windows-x64.zip` |
+| Linux PC (Intel/AMD 64-bit, `x86_64`) | `pctether-linux-amd64.tar.gz` |
+| Linux PC (ARM 64-bit, `aarch64`) | `pctether-linux-arm64.tar.gz` |
+| Checksums | `SHA256SUMS.txt` |
+
+**Verify downloads (optional):** on Linux run
+`sha256sum -c --ignore-missing SHA256SUMS.txt`. On Windows PowerShell run
+`Get-FileHash .\PCTether-v0.1.0-windows-x64.zip -Algorithm SHA256` and compare
+the result with `SHA256SUMS.txt`. The Android APK is signed with certificate
+SHA-256 fingerprint
+`85:4D:BA:4F:29:C9:E6:0D:67:EB:F1:55:6C:F4:EE:A3:AF:E9:18:95:45:9B:A4:7C:98:E2:36:AB:D4:9C:FA:05`.
 
 ### 1. Phone (Android)
 
@@ -36,9 +46,10 @@ client). Repository: <https://github.com/DevUs-lab/PCTether>
    **Allow USB debugging?** prompt on the phone. The list must say `device`.
 4. Install the APK over USB:
    ```powershell
-   adb install -r android\app\build\outputs\apk\debug\app-debug.apk
+   adb install -r PCTether-v0.1.0-android.apk
    ```
-   Or copy the APK to the phone and tap it (allow "Install unknown apps").
+   Or copy `PCTether-v0.1.0-android.apk` to the phone and tap it (allow
+   "Install unknown apps").
 5. Open **PCTether**, allow notifications when asked, and tap **Start**.
    The screen must show `Status: running`.
 
@@ -47,9 +58,11 @@ client). Repository: <https://github.com/DevUs-lab/PCTether>
 
 ### 2. Windows PC
 
-1. Install Android **platform-tools** (`adb`) and make sure `adb devices`
-   works in PowerShell.
-2. Put `pctether.exe` and `wintun.dll` in the same folder.
+1. Download `PCTether-v0.1.0-windows-x64.zip` and extract it to a folder.
+   It contains `pctether.exe`, `wintun.dll` and `README-WINDOWS.txt`.
+2. Install Google Android **platform-tools** (`adb`) yourself from
+   <https://developer.android.com/tools/releases/platform-tools> and make
+   sure `adb devices` works in PowerShell. PCTether does not bundle adb.
 3. Right-click PowerShell -> **Run as administrator**, go to that folder, then
    run:
    ```powershell
@@ -86,8 +99,8 @@ sudo install -m 755 pctether /usr/local/bin/pctether
 Read the script first, then run it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/DevUs-lab/PCTether/main/install.sh | less
-curl -fsSL https://raw.githubusercontent.com/DevUs-lab/PCTether/main/install.sh | sudo sh
+curl -fsSL https://github.com/DevUs-lab/PCTether/releases/latest/download/install.sh | less
+curl -fsSL https://github.com/DevUs-lab/PCTether/releases/latest/download/install.sh | sudo sh
 ```
 
 > The one-line installer has only been syntax-checked (`sh -n`) so far and is

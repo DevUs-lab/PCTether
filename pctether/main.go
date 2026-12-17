@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	adapterName = "PCTether"
 	adapterIP   = "10.1.19.2"
 	gatewayIP   = "10.1.19.1"
 	adapterCIDR = "24"
@@ -33,7 +32,7 @@ const (
 	statsInterval = 10 * time.Second
 	// Time to wait for the phone SOCKS5 server after adb forward.
 	proxyWait = 5 * time.Second
-	clientVer = "v0.6.0"
+	clientVer = "v0.1.0"
 )
 
 var errPhoneDisconnected = errors.New("phone disconnected")
