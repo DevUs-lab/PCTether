@@ -79,3 +79,63 @@ noise of PdaNet and the phone-alone baseline.
 | 3 | 0.11 | 4145 |  |
 
 **linkbridge average: 0.12 MB/s  peak: 0.17 MB/s  latency: 4145ms**
+
+## pdanet - 2026-12-17 17:00
+
+| Run | Download MB/s | Latency ms | Note |
+|-----|---------------|------------|------|
+| 1 | 0.02 | 4797 |  |
+| 2 | 0.03 | 4797 |  |
+| 3 | 0.07 | 4797 |  |
+
+**pdanet average: 0.04 MB/s  peak: 0.07 MB/s  latency: 4797ms**
+
+### Upload (pdanet)
+
+| Run | Upload KB/s | Note |
+|-----|-------------|------|
+| 1 | 23.2 |  |
+| 2 | 17.8 |  |
+| 3 | 29.4 |  |
+
+**pdanet upload average: 23.5 KB/s (0.02 MB/s)  peak: 29.4 KB/s**
+
+### Website load times (pdanet)
+
+| # | Site | HTTP | Seconds | Note |
+|---|------|------|---------|------|
+| 1 | https://example.com | 200 | 4.67 |  |
+| 2 | https://www.wikipedia.org | 200 | 11.9 |  |
+| 3 | https://www.cloudflare.com | 200 | 13.86 |  |
+| 4 | https://github.com | 200 | 4.79 |  |
+| 5 | https://www.google.com | 200 | 10.86 |  |
+
+## pdanet - 2026-12-17 17:03
+
+| Run | Download MB/s | Latency ms | Note |
+|-----|---------------|------------|------|
+| 1 | 0.06 | 3343 |  |
+| 2 | 0.05 | 3343 |  |
+| 3 | 0.1 | 3343 |  |
+
+**pdanet average: 0.07 MB/s  peak: 0.1 MB/s  latency: 3343ms**
+
+### Upload (pdanet)
+
+| Run | Upload KB/s | Note |
+|-----|-------------|------|
+| 1 | 20.3 |  |
+| 2 | 10.1 |  |
+| 3 | 12 |  |
+
+**pdanet upload average: 14.1 KB/s (0.01 MB/s)  peak: 20.3 KB/s**
+
+### Website load times (pdanet)
+
+| # | Site | HTTP | Seconds | Note |
+|---|------|------|---------|------|
+| 1 | https://example.com | 200 | 6.26 |  |
+| 2 | https://www.wikipedia.org | 200 | 6.13 |  |
+| 3 | https://www.cloudflare.com | 200 | 9.63 |  |
+| 4 | https://github.com | 200 | 6.19 |  |
+| 5 | https://www.google.com | 200 | 6.78 |  |

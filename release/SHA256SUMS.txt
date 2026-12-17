@@ -1,0 +1,2 @@
+583aab4f5ead7eaa0dab84975c30c62f5f9660638364b2ecc43f5f03bc572133  pctether-linux-amd64.tar.gz
+a00bc6e8fdfd70a3839a309962afabe5fae1c1ee6b9c2d3d67246ce2babc0777  pctether-linux-arm64.tar.gz

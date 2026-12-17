@@ -67,23 +67,51 @@ shortcut -> **Properties -> Change Icon** -> choose
 
 ### 3. Linux PC
 
-1. Copy `pctether_linux_amd64` (or `pctether_linux_arm64`) to the Linux PC and
-   make it executable:
-   ```bash
-   chmod +x pctether_linux_amd64
-   ```
-2. Start the tunnel as root:
-   ```bash
-   sudo ./pctether_linux_amd64 up
-   ```
-3. Test with a browser or `curl https://example.com`. Stop with **Ctrl+C** or
-   `sudo ./pctether_linux_amd64 down`.
-4. Optional desktop-menu icon:
-   ```bash
-   mkdir -p ~/.local/share/icons/hicolor ~/.local/share/applications
-   cp -r pctether-icons/linux/icons/hicolor/* ~/.local/share/icons/hicolor/
-   cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
-   ```
+Check your CPU with `uname -m`: `x86_64` uses `amd64` and `aarch64` uses
+`arm64`.
+
+**Option A — manual install**
+
+```bash
+# amd64 example; use arm64 on aarch64 machines
+curl -fsSLO https://github.com/DevUs-lab/PCTether/releases/latest/download/pctether-linux-amd64.tar.gz
+curl -fsSLO https://github.com/DevUs-lab/PCTether/releases/latest/download/SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
+tar -xzf pctether-linux-amd64.tar.gz
+sudo install -m 755 pctether /usr/local/bin/pctether
+```
+
+**Option B — one-line installer**
+
+Read the script first, then run it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DevUs-lab/PCTether/main/install.sh | less
+curl -fsSL https://raw.githubusercontent.com/DevUs-lab/PCTether/main/install.sh | sudo sh
+```
+
+> The one-line installer has only been syntax-checked (`sh -n`) so far and is
+> **untested** on a real Linux PC. The manual steps do not depend on it.
+
+Creating the virtual adapter requires root (or `CAP_NET_ADMIN`). Test with a
+browser or `curl https://example.com`, then stop with **Ctrl+C** or
+`sudo pctether down`:
+
+```bash
+sudo pctether up
+```
+
+The installer checks for `adb` and prints the apt/dnf/pacman command if it is
+missing; it never installs adb automatically. If you installed from source
+instead, run the binary directly, for example `sudo ./pctether_linux_amd64 up`.
+
+Optional desktop-menu icon:
+
+```bash
+mkdir -p ~/.local/share/icons/hicolor ~/.local/share/applications
+cp -r pctether-icons/linux/icons/hicolor/* ~/.local/share/icons/hicolor/
+cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
+```
 
 ## Common problems and fixes
 
