@@ -152,9 +152,12 @@ sudo bash test_phase3_linux.sh
 ```
 
 The script checks the `tether0` device, IP 10.1.19.2/24, split-default
-routes, `nslookup`, `curl https://example.com`, external IP, CLI status, then
-stops the tunnel and verifies that the device, routes, original default route
-and DNS settings were restored.
+routes, waits for `pctether status` to report running (DNS configured),
+tests `nslookup`, `curl https://example.com`, external IP and CLI status,
+then stops the tunnel and verifies that the device, routes, original default
+route and DNS settings were restored. In WSL2 the phone USB is owned by
+Windows, so point a WSL `adb` shim at a host-side relay to Windows
+`adb forward tcp:1080` and run the same script as root.
 
 ### Phase 4 - Windows full tunnel (Administrator PowerShell)
 
@@ -307,8 +310,15 @@ On bash/Git Bash with `make` available: `make all`, `make test`.
   device, the same polling path as a cable unplug), cleaned up fully, started
   again after reconnect, and cleaned up again. Physical cable removal was not
   separately repeated.
-- Phase 3 (Linux full tunnel) requires a Linux root host and has not been
-  run yet; use `test_phase3_linux.sh` on the target machine.
+- Phase 3 (Linux full tunnel) **verified** in WSL2 (Alpine Linux 3.20,
+  kernel 5.10.16.3-microsoft-standard-WSL2) on this Windows 10 PC:
+  `test_phase3_linux.sh` passed with the real Linux TUN `tether0`,
+  10.1.19.2/24, split-default routes, DNS relay/fallback `/etc/resolv.conf`,
+  `nslookup`, `curl https://example.com`, external IP `77.216.131.249`, CLI
+  status, and stop/cleanup restoring routes and DNS. `apk update` also
+  succeeded through the tunnel. WSL2 has no USB passthrough, so `adb` inside
+  WSL was a shim relaying `tcp:1080` to the phone through the Windows host
+  `adb forward`; a bare-metal Linux host with USB was not separately tested.
 - Phase 6 benchmark was measured on 2026-12-17 (same phone/place/time/VPN-off
   state, 3 runs each, 1 MB payload because the 100 MB Cloudflare URL returned
   403 and the LTE link was ~0.8 Mbps): phone alone 0.13 MB/s, PdaNet

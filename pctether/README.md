@@ -133,11 +133,12 @@ Runs `TestDNSRelayResolvesExampleCom` and
 sudo bash test_phase3_linux.sh
 ```
 
-Checks `tether0`, IP 10.1.19.2/24, split-default routes, `nslookup`,
-`curl https://example.com`, external IP, CLI `status`, then stops and checks
-that `tether0`, routes, the original default route and DNS are restored. A
-failure trap kills the background `pctether` with SIGTERM so cleanup still
-runs.
+Checks `tether0`, IP 10.1.19.2/24, split-default routes, waits for
+`pctether status` to report running (DNS configured), tests `nslookup`,
+`curl https://example.com`, external IP and CLI `status`, then stops and
+checks that `tether0`, routes, the original default route and DNS are
+restored. A failure trap kills the background `pctether` with SIGTERM so
+cleanup still runs.
 
 ### Phase 4 - Windows full tunnel (Administrator PowerShell)
 
@@ -241,8 +242,13 @@ TUN device and its routes disappear with the process, but a fallback edit to
   device, the same polling path as a cable unplug), cleaned up fully, started
   again after reconnect, and cleaned up again. Physical cable removal was not
   separately repeated.
-- Phase 3 (Linux) still needs a Linux root host; run `test_phase3_linux.sh`
-  there.
+- Phase 3 (Linux full tunnel) **verified** in WSL2 (Alpine Linux 3.20,
+  kernel 5.10.16.3-microsoft-standard-WSL2) on Windows 10:
+  `test_phase3_linux.sh` passed (`tether0`, 10.1.19.2/24, split routes, DNS
+  relay, `nslookup`, HTTPS, external IP, CLI status, and cleanup restoring
+  routes/resolv.conf), and `apk update` succeeded through the tunnel. WSL2 has
+  no USB passthrough, so WSL `adb` was a shim relaying `tcp:1080` to Windows
+  host `adb forward`; a bare-metal Linux USB host was not separately tested.
 - Phase 6 measured on 2026-12-17 (Infinix X6837 LTE, no VPN; 1 MB payload,
   45 s timeout because the 100 MB URL returned 403 and the link was ~0.8 Mbps):
   phone alone 0.13 MB/s, PdaNet 0.09 MB/s, LinkBridge 0.12 MB/s (peak 0.17);

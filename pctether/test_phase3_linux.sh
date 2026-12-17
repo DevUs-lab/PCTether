@@ -81,6 +81,22 @@ if ! ip route show | grep -q "128.0.0.0/1 dev $IFACE"; then
 fi
 pass "Split-default routes installed"
 
+# Routes are installed before DNS is configured; wait until pctether reports
+# running (set right after DNS setup) so the first lookup doesn't race it.
+for _ in $(seq 1 30); do
+    if "$BINARY" status 2>/dev/null | grep -q "^Status:  running"; then
+        break
+    fi
+    if ! kill -0 "$PCTETHER_PID" 2>/dev/null; then
+        fail "pctether exited before the tunnel was ready"
+    fi
+    sleep 0.5
+done
+if ! "$BINARY" status 2>/dev/null | grep -q "^Status:  running"; then
+    fail "pctether status did not report running after tunnel setup"
+fi
+pass "pctether reports running (DNS configured)"
+
 echo ""
 echo "=== Phase 3 Connectivity Tests ==="
 
