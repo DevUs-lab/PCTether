@@ -268,7 +268,7 @@ class Socks5Service : LifecycleService() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("LinkBridge")
+            .setContentTitle("PCTether")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setContentIntent(pi)

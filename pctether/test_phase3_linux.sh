@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 3 Linux networking test script
 # Run as root (or with sudo) on a Linux machine with:
-#   - adb in PATH and phone connected via USB with LinkBridge running
+#   - adb in PATH and phone connected via USB with PCTether running
 #   - pctether_linux_amd64 (or pctether_linux_arm64) copied to this machine
 #
 # Usage:  sudo bash test_phase3_linux.sh
@@ -30,7 +30,7 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 if ! adb devices | grep -q $'\tdevice'; then
-    fail "No ADB device found. Connect phone with USB debugging and start LinkBridge."
+    fail "No ADB device found. Connect phone with USB debugging and start PCTether."
 fi
 pass "adb device connected"
 
@@ -38,7 +38,7 @@ adb forward tcp:1080 tcp:1080
 pass "adb forward tcp:1080 tcp:1080"
 
 if ! curl -s --socks5-hostname 127.0.0.1:1080 --max-time 10 https://example.com -o /dev/null; then
-    fail "SOCKS5 proxy not responding. Is LinkBridge running on the phone?"
+    fail "SOCKS5 proxy not responding. Is PCTether running on the phone?"
 fi
 pass "SOCKS5 proxy responding"
 

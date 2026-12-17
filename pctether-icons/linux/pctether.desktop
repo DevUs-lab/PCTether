@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PCTether
+Comment=Share your phone's internet over USB
+Exec=pctether
+Icon=pctether
+Terminal=false
+Categories=Network;

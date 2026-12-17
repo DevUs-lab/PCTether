@@ -1,7 +1,7 @@
-# pctether - PC client for LinkBridge USB tether
+# pctether - PC client for PCTether USB tether
 
 Routes all PC traffic through the phone's internet connection over USB using
-`adb forward` + a SOCKS5 server on the phone (LinkBridge Android app) +
+`adb forward` + a SOCKS5 server on the phone (PCTether Android app) +
 tun2socks. One Go codebase builds for Windows and Linux; only the adapter,
 route and DNS setup differs per OS.
 
@@ -12,7 +12,7 @@ route and DNS setup differs per OS.
   -> TUN adapter 10.1.19.2/24 (gw 10.1.19.1, MTU 1500)
   -> pctether (tun2socks + DNS relay)
   -> adb forward tcp:1080 -> phone 127.0.0.1:1080
-  -> LinkBridge SOCKS5 server
+  -> PCTether SOCKS5 server
   -> phone default network (mobile data / active VPN)
 ```
 
@@ -55,7 +55,7 @@ Key pieces:
 |------|---------|
 | Go 1.27+ | Build |
 | adb | USB communication (`adb` in PATH, phone in `device` state) |
-| LinkBridge APK | SOCKS5 server on the phone, started before `up` |
+| PCTether APK | SOCKS5 server on the phone, started before `up` |
 | wintun.dll (Windows) | Virtual NIC driver - next to `pctether.exe` |
 | Administrator (Windows) | Wintun adapter + routing |
 | root / CAP_NET_ADMIN (Linux) | TUN device + routing |
@@ -82,7 +82,7 @@ Windows; cross-builds produce `pctether_linux_amd64` and
 ## CLI
 
 ```
-pctether up       Start the tunnel (needs phone connected + LinkBridge running)
+pctether up       Start the tunnel (needs phone connected + PCTether running)
 pctether down     Stop a running tunnel cleanly
 pctether status   Show tunnel status and usage counters
 pctether auto     Watch for phone plug/unplug and start/stop automatically
@@ -251,6 +251,6 @@ TUN device and its routes disappear with the process, but a fallback edit to
   host `adb forward`; a bare-metal Linux USB host was not separately tested.
 - Phase 6 measured on 2026-12-17 (Infinix X6837 LTE, no VPN; 1 MB payload,
   45 s timeout because the 100 MB URL returned 403 and the link was ~0.8 Mbps):
-  phone alone 0.13 MB/s, PdaNet 0.09 MB/s, LinkBridge 0.12 MB/s (peak 0.17);
+  phone alone 0.13 MB/s, PdaNet 0.09 MB/s, PCTether 0.12 MB/s (peak 0.17);
   all in the same narrow range, dominated by the phone link. See
   `bench_results.md` for per-run tables and measurement notes.

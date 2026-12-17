@@ -62,7 +62,7 @@ func main() {
 	case "status":
 		cmdStatus()
 	case "version":
-		fmt.Printf("pctether %s - LinkBridge PC client\n", clientVer)
+		fmt.Printf("pctether %s - PCTether PC client\n", clientVer)
 	case "help", "-h", "--help":
 		usage(os.Stdout)
 	default:
@@ -72,10 +72,10 @@ func main() {
 }
 
 func usage(w *os.File) {
-	fmt.Fprintf(w, `pctether - LinkBridge USB tether client
+	fmt.Fprintf(w, `pctether - PCTether USB tether client
 
 Usage:
-  pctether up       Start the tunnel (needs phone connected + LinkBridge running)
+  pctether up       Start the tunnel (needs phone connected + PCTether running)
   pctether down     Stop a running tunnel cleanly
   pctether status   Show tunnel status and usage counters
   pctether auto     Watch for phone plug/unplug and start/stop automatically
@@ -84,7 +84,7 @@ Usage:
 Requirements:
   Windows: Administrator shell + wintun.dll next to pctether.exe
   Linux:   root or CAP_NET_ADMIN (/dev/net/tun)
-  Both:    adb in PATH, USB debugging enabled, LinkBridge app started on phone
+  Both:    adb in PATH, USB debugging enabled, PCTether app started on phone
 `)
 }
 
@@ -183,7 +183,7 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	// locally and only then fails to reach the phone. Complete a SOCKS5
 	// no-auth greeting so `up` fails cleanly when the app is not started.
 	if err := waitForProxy(runCtx, socksAddr, proxyWait); err != nil {
-		return fmt.Errorf("phone SOCKS5 proxy unreachable at %s - start LinkBridge on the phone: %w",
+		return fmt.Errorf("phone SOCKS5 proxy unreachable at %s - start PCTether on the phone: %w",
 			socksAddr, err)
 	}
 

@@ -1,4 +1,4 @@
-# LinkBridge - USB Tether (PdaNet-style)
+# PCTether - USB Tether (PdaNet-style)
 
 Route your PC's internet through your phone's mobile data over USB.
 No root on the phone, no Wi-Fi hotspot, no per-app proxy settings, and it
@@ -9,6 +9,102 @@ This is a clean-room implementation. No PdaNet/FoxFi/June Fabrics files are
 used or bundled; the only third-party components are Wintun and the tun2socks
 Go library.
 
+## Easy install (for users)
+
+**App and repo name:** `PCTether` (phone app) / `pctether` (PC command-line
+client). Repository: <https://github.com/DevUs-lab/PCTether>
+
+### Where to get the files
+
+- **GitHub:** <https://github.com/DevUs-lab/PCTether>
+  (Releases page: <https://github.com/DevUs-lab/PCTether/releases>. If no
+  release files are uploaded yet, use the local build outputs below or build
+  from source as described in [Build from source](#build-from-source).)
+- **APK after building:** `android\app\build\outputs\apk\debug\app-debug.apk`
+  (or `release\app-release.apk`)
+- **Windows client:** `pctether\pctether.exe` + `pctether\wintun.dll`
+- **Linux client:** `pctether\pctether_linux_amd64` (or `pctether_linux_arm64`)
+- **Icons:** `pctether-icons\windows\pctether.ico` and
+  `pctether-icons\linux\`
+
+### 1. Phone (Android)
+
+1. On the phone: **Settings -> About phone -> tap Build number 7 times**, then
+   **Developer options -> enable USB debugging**.
+2. Connect the phone with a **data cable** (not a charge-only cable).
+3. On the PC run `adb devices`. If the phone shows `unauthorized`, accept the
+   **Allow USB debugging?** prompt on the phone. The list must say `device`.
+4. Install the APK over USB:
+   ```powershell
+   adb install -r android\app\build\outputs\apk\debug\app-debug.apk
+   ```
+   Or copy the APK to the phone and tap it (allow "Install unknown apps").
+5. Open **PCTether**, allow notifications when asked, and tap **Start**.
+   The screen must show `Status: running`.
+
+> The internal Android package id is still `com.linkbridge.tether`, so this
+> installs as an update of the earlier LinkBridge app instead of a second app.
+
+### 2. Windows PC
+
+1. Install Android **platform-tools** (`adb`) and make sure `adb devices`
+   works in PowerShell.
+2. Put `pctether.exe` and `wintun.dll` in the same folder.
+3. Right-click PowerShell -> **Run as administrator**, go to that folder, then
+   run:
+   ```powershell
+   .\pctether.exe up
+   ```
+4. Check that it works: open a website in your browser, or run
+   `curl.exe --noproxy "*" -I https://example.com`.
+5. Stop it with **Ctrl+C** or, in another Administrator PowerShell,
+   `.\pctether.exe down`.
+
+Close real PdaNet while using PCTether: both use the same `10.1.19.2/24`
+address and will conflict. To give a shortcut the new icon: right-click the
+shortcut -> **Properties -> Change Icon** -> choose
+`pctether-icons\windows\pctether.ico`.
+
+### 3. Linux PC
+
+1. Copy `pctether_linux_amd64` (or `pctether_linux_arm64`) to the Linux PC and
+   make it executable:
+   ```bash
+   chmod +x pctether_linux_amd64
+   ```
+2. Start the tunnel as root:
+   ```bash
+   sudo ./pctether_linux_amd64 up
+   ```
+3. Test with a browser or `curl https://example.com`. Stop with **Ctrl+C** or
+   `sudo ./pctether_linux_amd64 down`.
+4. Optional desktop-menu icon:
+   ```bash
+   mkdir -p ~/.local/share/icons/hicolor ~/.local/share/applications
+   cp -r pctether-icons/linux/icons/hicolor/* ~/.local/share/icons/hicolor/
+   cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
+   ```
+
+## Common problems and fixes
+
+| Problem / message | What to do |
+|-------------------|------------|
+| `adb devices` shows nothing | Use a data cable, enable USB debugging, accept the RSA prompt, or install the phone maker's USB driver / Google USB Driver. On Linux add a udev rule and add your user to `plugdev`. |
+| `adb devices` shows `unauthorized` or `offline` | Tap **Revoke USB debugging authorizations** on the phone, reconnect, and accept the new prompt. Then run `adb kill-server` followed by `adb devices`. |
+| `No ADB device found` / `pctether` exits at start | Start the **PCTether** phone app and make sure `adb devices` says `device`. |
+| `phone SOCKS5 proxy unreachable` | Open **PCTether** on the phone and tap **Start**. Check `adb forward tcp:1080 tcp:1080` and test with `curl.exe --socks5-hostname 127.0.0.1:1080 https://example.com`. |
+| Windows: `Administrator` / `wintun.dll` error | Run PowerShell **as Administrator** and put `wintun.dll` next to `pctether.exe` (download from <https://wintun.net>). |
+| Windows: adapter creation fails or internet conflicts with PdaNet | Close **PdaNetPC** (and disable its adapter in `ncpa.cpl` if needed). PdaNet uses the same `10.1.19.2/24` subnet. |
+| Browsers say "No Internet" / DNS fails | Keep the tunnel running, then test `nslookup example.com` and `curl.exe --noproxy "*" -I http://example.com`. Check `pctether status`. For the taskbar icon test `curl.exe --noproxy "*" http://www.msftconnecttest.com/connecttest.txt` (must return `Microsoft Connect Test`). If large pages hang but small ones load, see MTU in [Limitations](#limitations). |
+| `ping` fails | Expected: ICMP is not carried through SOCKS5. Test with `curl` or a browser instead. |
+| Linux: `operation not permitted` or `/dev/net/tun` missing | Run with `sudo` (or `CAP_NET_ADMIN`). Load the TUN module if needed: `sudo modprobe tun`. |
+| Linux DNS not restored after a hard kill | Use `sudo ./pctether_linux_amd64 down` or Ctrl+C for normal cleanup. If the fallback `/etc/resolv.conf` path was used and the process was killed with `SIGKILL`, restore `/etc/resolv.conf` manually or reboot. |
+| Computer loses power / cable unplugged mid-tunnel | Reconnect the phone and run `pctether up` again (or use `pctether auto`). The OS removes the virtual adapter on process exit; check `pctether status` and `Get-NetRoute`/`ip route`. |
+| App install fails with signature error | Uninstall the old copy first: `adb uninstall com.linkbridge.tether`, then install the new APK. |
+| Speed is slow | Check phone signal, close PdaNet, use a direct USB data port (no hub), and run `bench_phase6.ps1`. |
+| Phone VPN is on | PCTether works through the phone's active VPN automatically. Verify the exit IP with `curl --socks5-hostname 127.0.0.1:1080 https://ifconfig.me` (should match the VPN IP). |
+| Still stuck | Collect `pctether status`, the phone app screen/status, `adb devices`, and the console output; run `pctether\test_phase4_windows.ps1` (Windows) or `pctether/test_phase3_linux.sh` (Linux), then open an issue with those outputs at <https://github.com/DevUs-lab/PCTether/issues>. |
+
 ## How it works
 
 ```
@@ -16,7 +112,7 @@ Go library.
   -> TUN adapter 10.1.19.2/24 (gw 10.1.19.1, MTU 1500)
   -> pctether (tun2socks + DNS relay)
   -> adb forward tcp:1080 -> 127.0.0.1:1080 on the phone
-  -> LinkBridge Android app (SOCKS5 CONNECT server on 127.0.0.1:1080)
+  -> PCTether Android app (SOCKS5 CONNECT server on 127.0.0.1:1080)
   -> phone sockets -> mobile data / active VPN
 ```
 
@@ -49,7 +145,7 @@ Go library.
    ```
 
    (On Linux/macOS use `./gradlew assembleRelease`.)
-3. Open **LinkBridge**, allow notifications if prompted, and tap **Start**.
+3. Open **PCTether**, allow notifications if prompted, and tap **Start**.
    The status changes to `Status: running` and the live upload/download
    counters update every second.
 4. Accept the **Allow USB debugging?** RSA prompt on the phone.
@@ -256,6 +352,8 @@ Remove-Item Env:GOOS,Env:GOARCH,Env:CGO_ENABLED
 ```
 
 On bash/Git Bash with `make` available: `make all`, `make test`.
+The Windows executable automatically embeds `pctether/rsrc_windows_amd64.syso`
+(generated from `pctether-icons/windows/pctether.ico`); Linux builds ignore it.
 
 ## Requirements
 
@@ -322,7 +420,7 @@ On bash/Git Bash with `make` available: `make all`, `make test`.
 - Phase 6 benchmark was measured on 2026-12-17 (same phone/place/time/VPN-off
   state, 3 runs each, 1 MB payload because the 100 MB Cloudflare URL returned
   403 and the LTE link was ~0.8 Mbps): phone alone 0.13 MB/s, PdaNet
-  0.09 MB/s, LinkBridge 0.12 MB/s - all within noise, dominated by the slow
+  0.09 MB/s, PCTether 0.12 MB/s - all within noise, dominated by the slow
   phone link. Details are in `pctether/bench_results.md`.
 
 ## Project layout
