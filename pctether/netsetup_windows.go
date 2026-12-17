@@ -5,228 +5,182 @@ package main
 import (
 	"fmt"
 	"net"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wintun"
 )
 
-const adapterName = "PCTether"
-
 // WintunAdapter implements Adapter for Windows.
-// tun2socks creates the Wintun device itself when given "tun://PCTether".
-// This struct validates prerequisites and handles IP, routing and DNS after
-// the engine has brought the interface up.
+// We create the Wintun adapter OURSELVES (before tun2socks),
+// set the IP via CreateUnicastIpAddressEntry, then pass the
+// adapter to tun2socks via its GUID so it reuses our adapter.
 type WintunAdapter struct {
 	name    string
-	idx     string
 	cleaned bool
+	guid    windows.GUID
+	adp     *wintun.Adapter
 }
 
 func NewAdapter() Adapter { return &WintunAdapter{} }
 
-// Create checks the Windows prerequisites up front so the user gets a clear
-// error (and clean state) instead of a fatal error inside tun2socks.
+// Create creates the Wintun adapter and sets the IP immediately.
+// By owning the adapter before tun2socks, we can set the IP
+// on the NativeTun LUID directly after creation.
 func (a *WintunAdapter) Create(name string) error {
 	a.name = name
 
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return fmt.Errorf("administrator privileges required - run pctether from an elevated PowerShell/Command Prompt")
-	}
-
-	exe, err := os.Executable()
+	// Use a fixed GUID so we always get the same adapter
+	var err error
+	a.guid, err = windows.GUIDFromString("{12345678-1234-5678-1234-567812345678}")
 	if err != nil {
-		return fmt.Errorf("locate executable: %w", err)
+		return fmt.Errorf("GUIDFromString: %w", err)
 	}
-	dll := filepath.Join(filepath.Dir(exe), "wintun.dll")
-	if _, err := os.Stat(dll); err != nil {
-		return fmt.Errorf("wintun.dll not found next to %s - download it from https://wintun.net and place it beside pctether.exe", exe)
+
+	// Create (or open existing) Wintun adapter
+	a.adp, err = wintun.CreateAdapter(name, "PCTether", &a.guid)
+	if err != nil {
+		return fmt.Errorf("wintun.CreateAdapter: %w", err)
 	}
 	return nil
 }
 
-// ConfigureIP assigns 10.1.19.2/24 using CreateUnicastIpAddressEntry, which
-// works on Wintun layer-3 adapters where netsh/New-NetIPAddress can fail.
+// ConfigureIP sets the IP using the adapter's LUID via CreateUnicastIpAddressEntry.
 func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
-	if _, err := waitInterface(a.name, 10*time.Second); err != nil {
-		return err
+	if a.adp == nil {
+		return fmt.Errorf("adapter not created")
 	}
-
 	mask := cidrToMask(cidr)
-	// Stop Windows from keeping a DHCP/APIPA address on the Wintun adapter
-	// and make sure the MTU is what the plan specifies.
-	_ = runPS(fmt.Sprintf("Set-NetIPInterface -InterfaceAlias '%s' -AddressFamily IPv4 -Dhcp Disabled -NlMtuBytes %d -ErrorAction SilentlyContinue", a.name, mtu))
-
-	var lastErr error
-	for i := 0; i < 10; i++ {
-		if err := setIPViaMIB(a.name, ip, mask); err != nil {
-			lastErr = err
-		} else if hasIPv4(a.name, ip) {
-			break
-		}
-
-		// Fallback after a few tries: PowerShell New-NetIPAddress.
-		if i == 4 {
-			cmd := fmt.Sprintf("New-NetIPAddress -InterfaceAlias '%s' -AddressFamily IPv4 -IPAddress '%s' -PrefixLength %d -ErrorAction Stop | Out-Null",
-				a.name, ip, prefixLen(cidr))
-			if err := runPS(cmd); err != nil && !strings.Contains(strings.ToLower(err.Error()), "already exists") {
-				lastErr = err
-			}
-			if hasIPv4(a.name, ip) {
-				break
-			}
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if !hasIPv4(a.name, ip) {
-		if lastErr == nil {
-			lastErr = fmt.Errorf("address %s not present on %s after configuration", ip, a.name)
-		}
-		return fmt.Errorf("configure %s on %s: %w", ip, a.name, lastErr)
-	}
-	// Wait until duplicate-address detection completes so the DNS relay can
-	// bind to this IP right away and sockets can use it as source address.
-	if !waitIPv4Preferred(a.name, ip, 5*time.Second) {
-		return fmt.Errorf("address %s on %s did not become Preferred (DAD still pending?)", ip, a.name)
-	}
-	return nil
+	luid := a.adp.LUID()
+	return setIPViaLUID(luid, ip, mask)
 }
 
-// AddRoutes installs the default route 0.0.0.0/0 via 10.1.19.1 on this
-// adapter with a low metric, leaving the original default route intact.
+// AddRoutes installs the split-default routes with metric 1.
 func (a *WintunAdapter) AddRoutes() error {
 	idx, err := getInterfaceIndex(a.name)
 	if err != nil {
 		return fmt.Errorf("getInterfaceIndex: %w", err)
 	}
-	a.idx = idx
-
-	if err := setInterfaceMetric(a.name, 1); err != nil {
-		return fmt.Errorf("set interface metric: %w", err)
+	err = run("route", "add", "0.0.0.0", "mask", "128.0.0.0",
+		"10.1.19.1", "if", idx, "metric", "1")
+	if err != nil && !strings.Contains(err.Error(), "already exists") {
+		return err
 	}
-
-	// The /0 route provides the gateway shown by Get-NetIPConfiguration.
-	// The split /1 routes are a belt-and-braces guarantee that all IPv4
-	// traffic uses this adapter even if another default route has a lower
-	// metric.
-	routes := [][2]string{
-		{"0.0.0.0", "0.0.0.0"},
-		{"0.0.0.0", "128.0.0.0"},
-		{"128.0.0.0", "128.0.0.0"},
-	}
-	for _, r := range routes {
-		err = run("route", "add", r[0], "mask", r[1], gatewayIP,
-			"if", idx, "metric", "1")
-		if err != nil && !strings.Contains(strings.ToLower(err.Error()), "already exists") {
-			return err
-		}
-	}
-	return nil
-}
-
-// SetDNS points the adapter's DNS server at our relay IP.
-func (a *WintunAdapter) SetDNS(relayIP string) error {
-	var lastErr error
-	for i := 0; i < 10; i++ {
-		err := run("netsh", "interface", "ipv4", "set", "dns",
-			"name="+a.name, "source=static", "address="+relayIP, "register=none")
-		if err == nil {
-			if dnsServersContain(a.name, relayIP) {
-				return nil
-			}
-			lastErr = fmt.Errorf("DNS %s not applied on %s", relayIP, a.name)
-		} else {
-			lastErr = err
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-	return lastErr
-}
-
-// FD is not used on Windows (tun2socks owns the Wintun session).
-func (a *WintunAdapter) FD() uintptr { return 0 }
-
-// Cleanup removes our default route and resets DNS to DHCP while the adapter
-// still exists. The Wintun device itself is destroyed by engine.Stop().
-func (a *WintunAdapter) Cleanup() {
-	if a.cleaned || a.name == "" {
-		return
-	}
-	a.cleaned = true
-	if a.idx != "" {
-		for _, r := range [][2]string{
-			{"0.0.0.0", "0.0.0.0"},
-			{"0.0.0.0", "128.0.0.0"},
-			{"128.0.0.0", "128.0.0.0"},
-		} {
-			_ = run("route", "delete", r[0], "mask", r[1], gatewayIP, "if", a.idx)
-		}
-	}
-	_ = run("netsh", "interface", "ipv4", "set", "dns",
-		"name="+a.name, "source=dhcp")
-}
-
-func waitInterface(name string, timeout time.Duration) (*net.Interface, error) {
-	deadline := time.Now().Add(timeout)
-	var lastErr error
-	for {
-		iface, err := net.InterfaceByName(name)
-		if err == nil {
-			return iface, nil
-		}
-		lastErr = err
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("interface %q not found after %s: %w", name, timeout, lastErr)
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-}
-
-func getInterfaceIndex(name string) (string, error) {
-	iface, err := waitInterface(name, 5*time.Second)
-	if err != nil {
-		return "", err
-	}
-	return strconv.Itoa(iface.Index), nil
-}
-
-func hasIPv4(name, ip string) bool {
-	iface, err := net.InterfaceByName(name)
-	if err != nil {
-		return false
-	}
-	addrs, err := iface.Addrs()
-	if err != nil {
-		return false
-	}
-	for _, a := range addrs {
-		var x net.IP
-		switch v := a.(type) {
-		case *net.IPNet:
-			x = v.IP
-		case *net.IPAddr:
-			x = v.IP
-		}
-		if x != nil && x.To4() != nil && x.String() == ip {
-			return true
-		}
-	}
-	return false
-}
-
-func setInterfaceMetric(name string, metric int) error {
-	err := runPS(fmt.Sprintf("Set-NetIPInterface -InterfaceAlias '%s' -AddressFamily IPv4 -InterfaceMetric %d -AutomaticMetric Disabled -ErrorAction Stop", name, metric))
-	if err != nil {
+	err = run("route", "add", "128.0.0.0", "mask", "128.0.0.0",
+		"10.1.19.1", "if", idx, "metric", "1")
+	if err != nil && !strings.Contains(err.Error(), "already exists") {
 		return err
 	}
 	return nil
 }
 
-// cidrToMask converts a prefix-length string to a dotted-decimal subnet mask.
+// SetDNS sets the adapter's DNS server.
+func (a *WintunAdapter) SetDNS(relayIP string) error {
+	return run("netsh", "interface", "ipv4", "set", "dns",
+		"name="+a.name, "source=static", "address="+relayIP, "register=none")
+}
+
+// FD is not used on Windows.
+func (a *WintunAdapter) FD() uintptr { return 0 }
+
+// GUIDString returns the GUID string for tun2socks device URL.
+func (a *WintunAdapter) GUIDString() string {
+	return fmt.Sprintf("{%08X-%04X-%04X-%04X-%012X}",
+		a.guid.Data1, a.guid.Data2, a.guid.Data3,
+		a.guid.Data4[:2], a.guid.Data4[2:])
+}
+
+// Cleanup removes routes, DNS, and the Wintun adapter.
+func (a *WintunAdapter) Cleanup() {
+	if a.cleaned {
+		return
+	}
+	a.cleaned = true
+	_ = run("route", "delete", "0.0.0.0", "mask", "128.0.0.0")
+	_ = run("route", "delete", "128.0.0.0", "mask", "128.0.0.0")
+	_ = run("netsh", "interface", "ipv4", "set", "dns",
+		"name="+a.name, "source=dhcp")
+	if a.adp != nil {
+		a.adp.Close()
+	}
+}
+
+// ── IP Helper ─────────────────────────────────────────────────────────────────
+
+var (
+	modiphlpapi                         = windows.NewLazySystemDLL("iphlpapi.dll")
+	procInitializeUnicastIpAddressEntry = modiphlpapi.NewProc("InitializeUnicastIpAddressEntry")
+	procCreateUnicastIpAddressEntry     = modiphlpapi.NewProc("CreateUnicastIpAddressEntry")
+)
+
+type rawSockaddrInetUnion struct {
+	Family uint16
+	Data   [26]byte
+}
+
+type mibUnicastIPAddressRow struct {
+	Address            rawSockaddrInetUnion
+	InterfaceLuid      uint64
+	InterfaceIndex     uint32
+	PrefixOrigin       uint32
+	SuffixOrigin       uint32
+	ValidLifetime      uint32
+	PreferredLifetime  uint32
+	OnLinkPrefixLength uint8
+	SkipAsSource       uint8
+	DadState           uint32
+	ScopeId            uint32
+	CreationTimeStamp  int64
+}
+
+func setIPViaLUID(luid uint64, ip, mask string) error {
+	parsedIP := net.ParseIP(ip).To4()
+	if parsedIP == nil {
+		return fmt.Errorf("invalid IP: %s", ip)
+	}
+	parsedMask := net.IPMask(net.ParseIP(mask).To4())
+	ones, _ := parsedMask.Size()
+
+	var row mibUnicastIPAddressRow
+	procInitializeUnicastIpAddressEntry.Call(uintptr(unsafe.Pointer(&row)))
+
+	row.InterfaceLuid = luid
+	row.OnLinkPrefixLength = uint8(ones)
+	row.PrefixOrigin = 1  // IpPrefixOriginManual
+	row.SuffixOrigin = 1  // IpSuffixOriginManual
+	row.ValidLifetime = 0xFFFFFFFF
+	row.PreferredLifetime = 0xFFFFFFFF
+	row.Address.Family = 2 // AF_INET
+	copy(row.Address.Data[2:6], parsedIP)
+
+	r1, _, _ := procCreateUnicastIpAddressEntry.Call(uintptr(unsafe.Pointer(&row)))
+	if r1 != 0 && r1 != 5010 { // 5010 = already exists
+		return fmt.Errorf("CreateUnicastIpAddressEntry: code=%d", r1)
+	}
+	return nil
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+func getInterfaceIndex(name string) (string, error) {
+	for i := 0; i < 20; i++ {
+		out, err := exec.Command("powershell", "-NoProfile", "-Command",
+			fmt.Sprintf(`(Get-NetAdapter -Name '%s' -ErrorAction SilentlyContinue).ifIndex`, name),
+		).Output()
+		if err == nil {
+			idx := strings.TrimSpace(string(out))
+			if idx != "" && idx != "0" {
+				return idx, nil
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return "", fmt.Errorf("interface %q not found after 10s", name)
+}
+
 func cidrToMask(prefix string) string {
 	masks := map[string]string{
 		"8": "255.0.0.0", "16": "255.255.0.0",
@@ -238,50 +192,8 @@ func cidrToMask(prefix string) string {
 	return "255.255.255.0"
 }
 
-func prefixLen(cidr string) int {
-	if n, err := strconv.Atoi(cidr); err == nil && n >= 0 && n <= 32 {
-		return n
-	}
-	return 24
-}
+func cidrToPrefix(cidr string) string { return cidr }
 
-func waitIPv4Preferred(name, ip string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for {
-		if ipv4AddressState(name, ip) == "Preferred" {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-}
-
-func ipv4AddressState(name, ip string) string {
-	cmd := fmt.Sprintf("(Get-NetIPAddress -InterfaceAlias '%s' -IPAddress '%s' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1).AddressState", name, ip)
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func dnsServersContain(name, ip string) bool {
-	cmd := fmt.Sprintf("(Get-DnsClientServerAddress -InterfaceAlias '%s' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses -join ','", name)
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).Output()
-	if err != nil {
-		return false
-	}
-	for _, s := range strings.Split(strings.TrimSpace(string(out)), ",") {
-		if strings.TrimSpace(s) == ip {
-			return true
-		}
-	}
-	return false
-}
-
-// runPS runs a PowerShell command and returns any error.
 func runPS(cmd string) error {
 	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).CombinedOutput()
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	adapterName = "PCTether"
 	adapterIP   = "10.1.19.2"
 	gatewayIP   = "10.1.19.1"
 	adapterCIDR = "24"
