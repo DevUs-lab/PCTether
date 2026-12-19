@@ -162,6 +162,8 @@ type trayApp struct {
 	child                    *exec.Cmd
 	childExitCh              chan error
 	startCancel              context.CancelFunc
+	restoreCancel            context.CancelFunc
+	restoreDone              chan struct{}
 	previousTetherManaged    bool
 	previousTetherWasEnabled bool
 
@@ -881,11 +883,6 @@ func (a *trayApp) doStart(manual bool) {
 	a.mu.Unlock()
 
 	a.mu.Lock()
-	if a.restoring {
-		a.mu.Unlock()
-		a.setStatus("Restoring network... please wait")
-		return
-	}
 	if a.running || a.starting || a.stopping {
 		a.mu.Unlock()
 		return
@@ -930,6 +927,7 @@ func (a *trayApp) doStart(manual bool) {
 		return
 	}
 
+	a.cancelRestoreForConnect()
 	a.cleanupLeftover()
 	a.pausePreviousTether()
 
@@ -1042,6 +1040,8 @@ func (a *trayApp) handleEvent(ev trayEvent) {
 		a.mu.Lock()
 		wasRestoring := a.restoring
 		a.restoring = false
+		a.restoreCancel = nil
+		a.restoreDone = nil
 		a.mu.Unlock()
 		if !wasRestoring {
 			return

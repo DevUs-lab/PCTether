@@ -323,9 +323,14 @@ func dnsServersContain(name, ip string) bool {
 
 // runPS runs a PowerShell command and returns any error.
 func runPS(cmd string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	return runPSCtx(context.Background(), cmd)
+}
+
+// runPSCtx runs a PowerShell command and stops it if ctx is cancelled.
+func runPSCtx(ctx context.Context, cmd string) error {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).CombinedOutput()
+	out, err := exec.CommandContext(cctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("powershell: %s: %w", strings.TrimSpace(string(out)), err)
 	}

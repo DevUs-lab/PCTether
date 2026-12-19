@@ -32,21 +32,29 @@ func previousTetherExe() string {
 	return candidates[0]
 }
 
-func psOutput(script string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func psOutputCtx(ctx context.Context, script string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+	out, err := exec.CommandContext(cctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
-func processRunning(image string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func psOutput(script string) (string, error) {
+	return psOutputCtx(context.Background(), script)
+}
+
+func processRunningCtx(ctx context.Context, image string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tasklist", "/FI", "IMAGENAME eq "+image, "/NH").Output()
+	out, err := exec.CommandContext(cctx, "tasklist", "/FI", "IMAGENAME eq "+image, "/NH").Output()
 	if err != nil {
 		return false
 	}
 	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(image))
+}
+
+func processRunning(image string) bool {
+	return processRunningCtx(context.Background(), image)
 }
 
 func adapterStatus(name string) string {
@@ -77,10 +85,14 @@ func removePCTetherAdapter() {
 	}
 }
 
-func internetOK() bool {
+func internetOKCtx(ctx context.Context) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+	if err != nil {
+		return false
+	}
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true}
 	client := &http.Client{Timeout: 3 * time.Second, Transport: tr}
-	resp, err := client.Get("https://example.com")
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -144,65 +156,116 @@ func (a *trayApp) restorePreviousTether() {
 		return
 	}
 	a.restoring = true
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	a.restoreCancel = cancel
+	a.restoreDone = done
 	a.mu.Unlock()
 
 	a.setStatus("Restoring network...")
 	go func() {
-		err := a.restorePreviousTetherWorker(wasEnabled)
+		defer close(done)
+		err := a.restorePreviousTetherWorker(ctx, wasEnabled)
+		a.mu.Lock()
+		current := a.restoring && a.restoreDone == done
+		a.mu.Unlock()
+		if !current {
+			cancel()
+			return
+		}
 		a.eventCh <- trayEvent{kind: "restored", err: err}
 	}()
+}
+
+func enablePreviousTetherAdapter(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	_ = runPSCtx(ctx, fmt.Sprintf("Enable-NetAdapter -Name '%s' -Confirm:$false -ErrorAction SilentlyContinue", previousTetherAdapter))
+}
+
+func startPreviousTetherHelper(ctx context.Context) {
+	if ctx.Err() != nil || processRunningCtx(ctx, "PdaNetPC.exe") {
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	exe := previousTetherExe()
+	if _, err := os.Stat(exe); err == nil {
+		_ = exec.Command(exe).Start()
+	}
+}
+
+// cancelRestoreForConnect stops a pending fallback restore when the user asks
+// to connect again, so a slow restore never blocks reconnecting.
+func (a *trayApp) cancelRestoreForConnect() {
+	a.mu.Lock()
+	if !a.restoring {
+		a.mu.Unlock()
+		return
+	}
+	cancel := a.restoreCancel
+	done := a.restoreDone
+	a.restoring = false
+	a.restoreCancel = nil
+	a.restoreDone = nil
+	a.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // restorePreviousTetherQuick enables the fallback adapter and starts its
 // helper without waiting for the link, so Exit is never delayed.
 func (a *trayApp) restorePreviousTetherQuick(wasEnabled bool) {
 	if wasEnabled {
-		for i := 0; i < 10; i++ {
-			st := adapterStatus(previousTetherAdapter)
-			if st != "" && !strings.EqualFold(st, "Disabled") {
-				break
-			}
-			_ = runPS(fmt.Sprintf("Enable-NetAdapter -Name '%s' -Confirm:$false -ErrorAction SilentlyContinue", previousTetherAdapter))
-			time.Sleep(300 * time.Millisecond)
-		}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		enablePreviousTetherAdapter(ctx)
+		cancel()
 	}
-	if !processRunning("PdaNetPC.exe") {
-		exe := previousTetherExe()
-		if _, err := os.Stat(exe); err == nil {
-			_ = exec.Command(exe).Start()
-		}
-	}
+	startPreviousTetherHelper(context.Background())
 }
 
 // restorePreviousTetherWorker reconnects the fallback tether and waits for
 // real internet access. It runs off the tray manager goroutine so the menu
 // and Exit stay responsive while the adapter reconnects.
-func (a *trayApp) restorePreviousTetherWorker(wasEnabled bool) error {
+func (a *trayApp) restorePreviousTetherWorker(ctx context.Context, wasEnabled bool) error {
 	if wasEnabled {
-		for i := 0; i < 10; i++ {
-			st := adapterStatus(previousTetherAdapter)
-			if st != "" && !strings.EqualFold(st, "Disabled") {
-				break
-			}
-			_ = runPS(fmt.Sprintf("Enable-NetAdapter -Name '%s' -Confirm:$false -ErrorAction SilentlyContinue", previousTetherAdapter))
-			time.Sleep(500 * time.Millisecond)
+		enablePreviousTetherAdapter(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 	}
-	if !processRunning("PdaNetPC.exe") {
-		exe := previousTetherExe()
-		if _, err := os.Stat(exe); err == nil {
-			_ = exec.Command(exe).Start()
-		}
+	if ctx.Err() == nil {
+		startPreviousTetherHelper(ctx)
 	}
 
 	deadline := time.Now().Add(120 * time.Second)
 	for {
-		if internetOK() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if internetOKCtx(ctx) {
 			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("internet check timed out")
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 }

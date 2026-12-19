@@ -104,6 +104,12 @@ Key pieces:
   `Connection lost - click tray icon to retry` within a few seconds; slow
   proxy replies are retried longer so a busy phone does not cause a false
   disconnect.
+- **Reconnect while restoring**: if a previous-connection restore is still
+  running, clicking Connect checks the phone/app first and, when ready,
+  cancels the restore and starts PCTether immediately instead of staying on
+  `Restoring network... please wait`. The restore worker is bounded and
+  cancellable, and its adapter-enable step no longer loops on slow PowerShell
+  status checks.
 - **Auto-connect**: enabled by default, persisted in
   `%APPDATA%\PCTether\settings.json` as `auto_connect`. Polls `adb devices`
   every 3 seconds. A manual Disconnect pauses auto-connect until the next

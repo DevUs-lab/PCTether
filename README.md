@@ -59,7 +59,8 @@ If the PC says the phone is not connected, see
   phone proxy while connected. If a forward disappears after a brief USB/adb
   blip, it is recreated automatically. If the phone app stops, the tray
   switches to **Connection lost** / **Disconnected** within a few seconds
-  instead of staying **Connected**.
+  instead of staying **Connected**. Clicking the tray icon while a previous
+  connection is restoring cancels that restore and reconnects immediately.
 - **Windows tray app** - click the tray icon to connect or disconnect, right
   click for the menu, and let Auto-connect watch for the phone over USB.
 - **Connecting feedback and notifications** - a small progress window appears
