@@ -17,6 +17,42 @@ PCTether is original work. It does not use, copy or bundle files or code from
 other tethering apps. The only third-party components are Wintun (Windows
 virtual adapter) and the tun2socks Go library.
 
+## Quick start
+
+Download the files from the **Releases page**:
+<https://github.com/DevUs-lab/PCTether/releases/latest>.
+
+**You need both files:** the Android app for your phone and the PC app for your
+computer.
+
+### Windows in 4 steps
+
+1. **Phone:** install `PCTether-v0.1.1-android.apk`, open **PCTether**, allow
+   notifications, and tap **Start**.
+2. **PC:** run `PCTetherSetup-v0.1.1.exe` and click **Next** / **Install** /
+   **Finish**.
+3. **Cable:** connect the phone with a USB data cable. On the phone, turn on
+   **Developer options -> USB debugging** and tap **Allow** when asked.
+4. **Connect:** click the PCTether icon near the clock. A small progress window
+   appears, then a **Connected** notification. The phone screen shows
+   **`Phone is connected with PC`**.
+
+Click the tray icon again to disconnect. Right-click it for Auto-connect,
+status, Open log and Exit.
+
+### Linux in 3 steps
+
+```bash
+curl -fsSL https://github.com/DevUs-lab/PCTether/releases/latest/download/install.sh | sudo sh
+sudo pctether up
+sudo pctether down   # stop when finished
+```
+
+Start the phone app first, connect the USB cable, and enable USB debugging.
+
+If the PC says the phone is not connected, see
+[Common problems and fixes](#common-problems-and-fixes).
+
 ## What's new in v0.1.1
 
 - **Windows tray app** - click the tray icon to connect or disconnect, right
