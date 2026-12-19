@@ -70,6 +70,57 @@ func (m *ADBManager) Forward() error {
 	return nil
 }
 
+var forwardSpecs = []string{forwardSpec, udpForwardSpec, pcLinkForwardSpec}
+
+// EnsureForwards makes sure all required port forwards exist, recreating any
+// that disappeared (for example after a brief USB/adb transport reset).
+// It reports whether at least one forward had to be recreated.
+func (m *ADBManager) EnsureForwards() (bool, error) {
+	missing, err := m.missingForwards()
+	if err != nil {
+		return false, err
+	}
+	recreated := false
+	var firstErr error
+	for _, spec := range missing {
+		if err := m.forwardSpec(spec); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		recreated = true
+	}
+	return recreated, firstErr
+}
+
+func (m *ADBManager) missingForwards() ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, adbPath(), "forward", "--list").Output()
+	if err != nil {
+		return nil, fmt.Errorf("adb forward --list: %w", err)
+	}
+	return missingForwards(string(out), m.deviceSerial), nil
+}
+
+func missingForwards(out, serial string) []string {
+	present := make(map[string]bool)
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && fields[0] == serial && fields[1] == fields[2] {
+			present[fields[1]] = true
+		}
+	}
+	var missing []string
+	for _, spec := range forwardSpecs {
+		if !present[spec] {
+			missing = append(missing, spec)
+		}
+	}
+	return missing
+}
+
 func (m *ADBManager) forwardSpec(spec string) error {
 	args := []string{}
 	if m.deviceSerial != "" {

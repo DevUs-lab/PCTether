@@ -72,6 +72,10 @@ const (
 	menuAuto    = 1002
 	menuLog     = 1003
 	menuExit    = 1004
+	menuHelp    = 1005
+	menuWebsite = 1006
+	menuEmail   = 1007
+	menuGitHub  = 1008
 )
 
 type point struct {
@@ -547,6 +551,12 @@ func (a *trayApp) showMenu() {
 	appendMenu(menu, MF_STRING|MF_GRAYED, 0, "Status: "+truncate(status, 50))
 	appendMenu(menu, MF_SEPARATOR, 0, "")
 	appendMenu(menu, MF_STRING, menuLog, "Open log")
+	appendMenu(menu, MF_SEPARATOR, 0, "")
+	appendMenu(menu, MF_STRING, menuHelp, "Help / About PCTether "+clientVer)
+	appendMenu(menu, MF_STRING, menuWebsite, "Website: devuspk.netlify.app")
+	appendMenu(menu, MF_STRING, menuEmail, "Email: umairdevus@gmail.com")
+	appendMenu(menu, MF_STRING, menuGitHub, "GitHub: DevUs-lab/PCTether")
+	appendMenu(menu, MF_SEPARATOR, 0, "")
 	appendMenu(menu, MF_STRING, menuExit, "Exit")
 
 	var pt point
@@ -588,8 +598,38 @@ func (a *trayApp) handleMenuCommand(id int) {
 		a.postCmd("auto")
 	case menuLog:
 		a.postCmd("openlog")
+	case menuHelp:
+		a.showHelp()
+	case menuWebsite:
+		openTarget(developerWebsite)
+	case menuEmail:
+		openTarget("mailto:" + developerEmail)
+	case menuGitHub:
+		openTarget(developerGitHub)
 	case menuExit:
 		a.postCmd("exit")
+	}
+}
+
+func (a *trayApp) showHelp() {
+	text := fmt.Sprintf("PCTether %s\r\nUSB tethering via SOCKS5\r\n\r\n"+
+		"How to connect:\r\n"+
+		"1. Connect the phone to this PC with a USB data cable.\r\n"+
+		"2. Enable USB debugging and accept the PC prompt on the phone.\r\n"+
+		"3. Open PCTether on the phone and tap Start.\r\n"+
+		"4. Click the PCTether tray icon on the PC and choose Connect.\r\n\r\n"+
+		"Keep the phone app running while connected. If the phone app stops,\r\n"+
+		"the PC shows Connection lost within a few seconds.\r\n\r\n"+
+		"Developer: %s\r\nWebsite: %s\r\nEmail: %s\r\nGitHub: %s",
+		clientVer, developerName, developerWebsite, developerEmail, developerGitHub)
+	messageBox("PCTether "+clientVer+" - Help & About", text, MB_ICONINFORMATION|MB_SETFOREGROUND)
+}
+
+func openTarget(target string) {
+	verb, _ := windows.UTF16PtrFromString("open")
+	file, _ := windows.UTF16PtrFromString(target)
+	if err := windows.ShellExecute(0, verb, file, nil, nil, 1); err != nil {
+		messageBox("PCTether", "Could not open:\n"+target+"\n\n"+err.Error(), MB_ICONERROR)
 	}
 }
 
@@ -871,15 +911,6 @@ func (a *trayApp) doStart(manual bool) {
 		a.notify("PCTether", "Phone not connected. Connect the phone with USB debugging enabled, then try again.", NIIF_WARNING)
 		return
 	}
-	if err := probePhoneProxy(); err != nil {
-		a.mu.Lock()
-		a.autoPaused = true
-		a.mu.Unlock()
-		a.endLoading()
-		a.setStatus("Start PCTether on phone")
-		a.notify("PCTether", "Start PCTether on the phone, then connect again.", NIIF_WARNING)
-		return
-	}
 	if err := ensureNotRunning(); err != nil {
 		a.mu.Lock()
 		a.autoPaused = true
@@ -887,6 +918,15 @@ func (a *trayApp) doStart(manual bool) {
 		a.endLoading()
 		a.setStatus("PCTether is already running")
 		a.notify("PCTether", "Another PCTether tunnel is already running.", NIIF_WARNING)
+		return
+	}
+	if err := probePhoneProxy(); err != nil {
+		a.mu.Lock()
+		a.autoPaused = true
+		a.mu.Unlock()
+		a.endLoading()
+		a.setStatus("Start PCTether on phone")
+		a.notify("PCTether", "Start PCTether on the phone, then connect again.", NIIF_WARNING)
 		return
 	}
 
@@ -1044,8 +1084,8 @@ func (a *trayApp) handleChildExit(err error) {
 		a.setStatus("Phone disconnected - waiting")
 		a.notify("PCTether", "Phone disconnected - waiting for it to reconnect.", NIIF_WARNING)
 	} else {
-		a.setStatus("Tunnel stopped - click tray icon to retry")
-		a.notify("PCTether", "Tunnel stopped unexpectedly. Check PCTether on the phone, then click the tray icon to retry.", NIIF_WARNING)
+		a.setStatus("Connection lost - click tray icon to retry")
+		a.notify("PCTether", "Connection to the phone was lost. Check PCTether on the phone, then click the tray icon to retry.", NIIF_WARNING)
 	}
 	log.Printf("tunnel exited unexpectedly: %v", err)
 	a.cleanupLeftover()

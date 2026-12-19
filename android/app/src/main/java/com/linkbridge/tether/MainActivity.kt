@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.text.method.LinkMovementMethod
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -29,6 +30,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvPcStatus: TextView
     private lateinit var tvStats: TextView
+    private lateinit var tvVersion: TextView
+    private lateinit var tvLinks: TextView
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val statsTicker = object : Runnable {
@@ -76,6 +79,10 @@ class MainActivity : AppCompatActivity() {
         tvStatus  = findViewById(R.id.tvStatus)
         tvPcStatus = findViewById(R.id.tvPcStatus)
         tvStats   = findViewById(R.id.tvStats)
+        tvVersion = findViewById(R.id.tvVersion)
+        tvLinks   = findViewById(R.id.tvLinks)
+        tvVersion.text = "Version ${appVersion()}"
+        tvLinks.movementMethod = LinkMovementMethod.getInstance()
 
         btnToggle.setOnClickListener {
             val svc = service
@@ -158,6 +165,14 @@ class MainActivity : AppCompatActivity() {
                     1001
                 )
             }
+        }
+    }
+
+    private fun appVersion(): String {
+        return try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+        } catch (e: Exception) {
+            "unknown"
         }
     }
 

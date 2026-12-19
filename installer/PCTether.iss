@@ -1,12 +1,12 @@
 ; PCTether Windows installer (Inno Setup 6)
-; Output: ..\release\PCTetherSetup-v0.1.1.exe
+; Output: ..\release\PCTetherSetup-v0.1.2.exe
 ;
 ; The Android SDK platform-tools folder below supplies adb.exe and its helper
 ; DLLs. Change PlatformTools if your SDK is installed elsewhere.
 
 #define PlatformTools "C:\Users\kali\AppData\Local\Android\Sdk\platform-tools"
-#define AppVersion "0.1.1"
-#define ApkName "PCTether-v0.1.1-android.apk"
+#define AppVersion "0.1.2"
+#define ApkName "PCTether-v0.1.2-android.apk"
 
 [Setup]
 AppId={{7D4F3B6A-2C8E-4F45-9B1A-5E6D7C8F9A10}

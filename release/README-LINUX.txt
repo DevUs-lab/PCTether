@@ -1,4 +1,4 @@
-PCTether for Linux (PC client) - v0.1.1
+PCTether for Linux (PC client) - v0.1.2
 =======================================
 
 Files in this archive:
@@ -27,6 +27,7 @@ Use:
   sudo pctether down     stop the tunnel cleanly
   sudo pctether auto     console auto-connect watcher
   pctether version       print version
+  pctether help          show help and developer links
 
 The tunnel creates tether0 with 10.1.19.2/24, sets split-default routes and
 DNS, forwards adb ports 1080 (SOCKS5 TCP), 1081 (UDP relay over TCP) and 1082
@@ -36,6 +37,14 @@ the tunnel is up and clears it when the tunnel stops or the cable is unplugged.
 Note: `sudo pctether up` creates the virtual network adapter and changes
 routes/DNS. Stop it with Ctrl+C or `sudo pctether down` to restore them.
 The phone's active VPN is used automatically and is never disconnected.
+
+The phone app main screen shows the app version, quick connection steps and
+helpful links.
+
+Developer: Umair Saeed
+Website:   https://devuspk.netlify.app/
+Email:     umairdevus@gmail.com
+GitHub:    https://github.com/DevUs-lab/PCTether
 
 For full documentation, troubleshooting and license information see:
   https://github.com/DevUs-lab/PCTether

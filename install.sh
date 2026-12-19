@@ -15,7 +15,7 @@ set -eu
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
-SCRIPT_VERSION="0.1.1"
+SCRIPT_VERSION="0.1.2"
 GITHUB_USER="DevUs-lab"
 REPO="PCTether"
 BASE_URL="https://github.com/${GITHUB_USER}/${REPO}/releases/latest/download"

@@ -1,4 +1,4 @@
-PCTether for Windows (PC client) - v0.1.1
+PCTether for Windows (PC client) - v0.1.2
 =========================================
 
 Files in this folder:
@@ -10,7 +10,7 @@ Files in this folder:
   Start-PCTether.ps1    shortcut/launcher for the tray app
   Stop-PCTether.ps1     stop helper and fallback cleanup
   README-WINDOWS.txt    this file
-  PCTether-v0.1.1-android.apk  optional copy of the phone app installer
+  PCTether-v0.1.2-android.apk  optional copy of the phone app installer
 
 Requirements:
   - Windows 10 or newer, 64-bit
@@ -18,7 +18,7 @@ Requirements:
   - PCTether phone app installed and started manually (Status: running)
 
 Quick start:
-  1. Install the phone app from PCTether-v0.1.1-android.apk (or copy the APK
+  1. Install the phone app from PCTether-v0.1.2-android.apk (or copy the APK
      to the phone and tap it). Open PCTether, allow notifications, tap Start.
   2. Connect the phone with a USB data cable and accept the "Allow USB
      debugging" RSA prompt.
@@ -32,7 +32,8 @@ Quick start:
 Tray app:
   - Left-click: connect / disconnect.
   - Right-click: Connect/Disconnect, Auto-connect (watch phone), status,
-    Open log, Exit.
+    Open log, Help / About (shows version and quick steps), Website, Email,
+    GitHub, Exit.
   - Auto-connect is saved in %APPDATA%\PCTether\settings.json.
   - Connected, disconnected and error notifications appear as tray balloons.
   - Logs: %LOCALAPPDATA%\PCTether\tray.log and tunnel.log.
@@ -46,6 +47,7 @@ Command line (Administrator PowerShell):
   pctether.exe auto        Console auto-connect watcher
   pctether.exe tray        Start the tray app
   pctether.exe version     Print version
+  pctether.exe help        Show help and developer links
 
 Notes:
   - PCTether works through the phone's active VPN and never changes or
@@ -57,6 +59,14 @@ Notes:
     run `adb kill-server` and try again.
   - UDP (DNS, QUIC/HTTP3) is relayed over TCP. Some games or peer-to-peer UDP
     may still not work.
+
+The phone app main screen shows the app version, quick connection steps and
+helpful links. The tray app has Help / About with the PC client version.
+
+Developer: Umair Saeed
+Website:   https://devuspk.netlify.app/
+Email:     umairdevus@gmail.com
+GitHub:    https://github.com/DevUs-lab/PCTether
 
 For full docs, troubleshooting and checksums see:
   https://github.com/DevUs-lab/PCTether

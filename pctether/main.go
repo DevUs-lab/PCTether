@@ -34,10 +34,18 @@ const (
 	statsInterval = 10 * time.Second
 	// Time to wait for the phone SOCKS5 server after adb forward.
 	proxyWait = 5 * time.Second
-	clientVer = "v0.1.1"
+	clientVer = "v0.1.2"
+
+	developerName    = "Umair Saeed"
+	developerWebsite = "https://devuspk.netlify.app/"
+	developerEmail   = "umairdevus@gmail.com"
+	developerGitHub  = "https://github.com/DevUs-lab/PCTether"
 )
 
-var errPhoneDisconnected = errors.New("phone disconnected")
+var (
+	errPhoneDisconnected = errors.New("phone disconnected")
+	errConnectionLost    = errors.New("tunnel connection lost")
+)
 
 func main() {
 	log.SetFlags(log.Ltime | log.Lmsgprefix)
@@ -68,7 +76,7 @@ func main() {
 		cmdAuto()
 	case "status":
 		cmdStatus()
-	case "version":
+	case "version", "-version", "--version", "-v":
 		fmt.Printf("pctether %s - PCTether PC client\n", clientVer)
 	case "help", "-h", "--help":
 		usage(os.Stdout)
@@ -79,7 +87,7 @@ func main() {
 }
 
 func usage(w *os.File) {
-	fmt.Fprintf(w, `pctether - PCTether USB tether client
+	fmt.Fprintf(w, `pctether %s - PCTether USB tether client
 
 Usage:
   pctether up       Start the tunnel (needs phone connected + PCTether running)
@@ -88,12 +96,18 @@ Usage:
   pctether auto     Watch for phone plug/unplug and start/stop automatically
   pctether tray     Windows tray app (click icon to connect, auto-connect)
   pctether version  Print version
+  pctether help     Show this help and links
 
 Requirements:
   Windows: Administrator shell + wintun.dll next to pctether.exe
   Linux:   root or CAP_NET_ADMIN (/dev/net/tun)
   Both:    adb in PATH, USB debugging enabled, PCTether app started on phone
-`)
+
+Developer: %s
+Website:   %s
+Email:     %s
+GitHub:    %s
+`, clientVer, developerName, developerWebsite, developerEmail, developerGitHub)
 }
 
 // ---- 'up' command ----
@@ -270,21 +284,95 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 		}
 	}()
 
-	// 9. Watch for the phone being unplugged.
+	// 9. Watch for the phone being unplugged, and keep the adb forwards and
+	// the phone proxy alive. A brief USB/adb transport reset can drop all adb
+	// forwards even though the phone is still listed, and stopping the app on
+	// the phone drops the proxy while the USB device stays connected. Without
+	// this check the tray would keep showing "Connected" while new
+	// connections are refused or fail.
 	phoneGone := make(chan struct{})
+	connLost := make(chan struct{})
 	go func() {
 		t := time.NewTicker(pollInterval)
 		defer t.Stop()
+		missed := 0
+		hardUnhealthy := 0
+		softUnhealthy := 0
+		recovering := false
 		for {
 			select {
 			case <-runCtx.Done():
 				return
 			case <-t.C:
-				if _, err := findDevice(); err != nil {
-					close(phoneGone)
-					cancel()
-					return
+				serial, err := findDevice()
+				if err != nil || serial != adb.DeviceSerial() {
+					missed++
+					if missed >= 2 {
+						close(phoneGone)
+						cancel()
+						return
+					}
+					continue
 				}
+				missed = 0
+
+				recreated, ferr := adb.EnsureForwards()
+				if recreated {
+					if ferr == nil {
+						log.Println("adb forwards were missing - restored")
+					} else {
+						log.Printf("adb forwards were missing - restore incomplete: %v", ferr)
+					}
+					if !sleepCtx(runCtx, 200*time.Millisecond) {
+						return
+					}
+				}
+				perr := ferr
+				if perr == nil {
+					perr = probeTunnelHealth()
+				}
+				if perr != nil {
+					// A dead proxy closes the forwarded connection quickly
+					// (connection refused/reset/EOF): treat that as a hard
+					// failure. A timeout can also happen when the phone is
+					// busy with other traffic, so retry it longer before
+					// tearing down a working tunnel.
+					var ne net.Error
+					if errors.As(perr, &ne) && ne.Timeout() {
+						softUnhealthy++
+						hardUnhealthy = 0
+						if !recovering {
+							recovering = true
+							log.Printf("Tunnel health check timed out (%v) - retrying", perr)
+						}
+						if softUnhealthy >= 5 {
+							log.Println("Tunnel connection lost - stopping so it can reconnect")
+							close(connLost)
+							cancel()
+							return
+						}
+					} else {
+						hardUnhealthy++
+						softUnhealthy = 0
+						if !recovering {
+							recovering = true
+							log.Printf("Tunnel health check failed (%v) - retrying", perr)
+						}
+						if hardUnhealthy >= 2 {
+							log.Println("Tunnel connection lost - stopping so it can reconnect")
+							close(connLost)
+							cancel()
+							return
+						}
+					}
+					continue
+				}
+				if recovering {
+					log.Println("Tunnel connection restored")
+					recovering = false
+				}
+				hardUnhealthy = 0
+				softUnhealthy = 0
 			}
 		}
 	}()
@@ -296,11 +384,29 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	case <-phoneGone:
 		log.Println("Phone disconnected - stopping tunnel")
 		return errPhoneDisconnected
+	case <-connLost:
+		log.Println("Connection lost - tunnel stopped")
+		return errConnectionLost
 	default:
 	}
 
 	if runCtx.Err() != nil {
 		log.Println("Shutting down - restoring routes and DNS...")
+	}
+	return nil
+}
+
+// probeTunnelHealth verifies that the local adb forward still reaches the
+// phone SOCKS5 proxy by completing a no-auth SOCKS5 greeting.
+func probeTunnelHealth() error {
+	c, err := net.DialTimeout("tcp", socksAddr, 2*time.Second)
+	if err != nil {
+		return fmt.Errorf("SOCKS5 proxy at %s: %w", socksAddr, err)
+	}
+	err = socks5Greeting(c)
+	_ = c.Close()
+	if err != nil {
+		return fmt.Errorf("SOCKS5 proxy at %s: %w", socksAddr, err)
 	}
 	return nil
 }
@@ -429,7 +535,7 @@ func waitForProxy(ctx context.Context, addr string, timeout time.Duration) error
 // socks5Greeting performs the no-auth method negotiation to confirm the
 // listener on the other end really is the PCTether SOCKS5 app.
 func socks5Greeting(c net.Conn) error {
-	_ = c.SetDeadline(time.Now().Add(time.Second))
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
 	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
 		return fmt.Errorf("socks5 greeting write: %w", err)
 	}

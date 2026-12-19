@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:gravity="center"
-    android:padding="32dp">
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:padding="32dp">
 
     <TextView
         android:id="@+id/tvAppName"
@@ -58,4 +63,62 @@
         android:textColor="#555555"
         android:fontFamily="monospace" />
 
-</LinearLayout>
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="28dp"
+        android:layout_marginBottom="16dp"
+        android:background="#DDDDDD" />
+
+    <TextView
+        android:id="@+id/tvVersion"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Version 0.1.2"
+        android:textSize="14sp"
+        android:textColor="#555555"
+        android:gravity="center"
+        android:layout_marginBottom="16dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Help &amp; About"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="8dp" />
+
+    <TextView
+        android:id="@+id/tvHelp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="1. Connect the phone to the PC with a USB data cable.\n2. Enable USB debugging and accept the PC prompt on the phone.\n3. Tap Start above, then connect from the PCTether tray icon on the PC.\n4. Keep this app running while connected."
+        android:textSize="14sp"
+        android:textColor="#444444"
+        android:lineSpacingExtra="2dp"
+        android:layout_marginBottom="12dp" />
+
+    <TextView
+        android:id="@+id/tvDeveloper"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Developer: Umair Saeed"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:textColor="#444444"
+        android:layout_marginBottom="8dp" />
+
+    <TextView
+        android:id="@+id/tvLinks"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Website: https://devuspk.netlify.app/\nEmail: umairdevus@gmail.com\nGitHub: https://github.com/DevUs-lab/PCTether"
+        android:textSize="14sp"
+        android:textColor="#1976D2"
+        android:textColorLink="#1976D2"
+        android:autoLink="web|email"
+        android:linksClickable="true"
+        android:lineSpacingExtra="2dp" />
+
+    </LinearLayout>
+</ScrollView>

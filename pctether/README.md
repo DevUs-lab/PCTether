@@ -50,8 +50,11 @@ Key pieces:
   inbound on `127.0.0.1:10808` when the active VPN exposes one, and otherwise
   uses a direct `DatagramSocket`.
 - `main.go` - CLI, signal handling (Ctrl+C, SIGTERM), phone-unplug detection,
-  periodic usage stats, lifecycle ordering (DNS/routes cleaned before
-  `engine.Stop()` releases the adapter/TUN), and `runPCLink`.
+  connection health watchdog (verifies the phone is still present, recreates
+  missing adb forwards and tests the SOCKS5 proxy greeting; stops with
+  `connection lost` after repeated failures), periodic usage stats, lifecycle
+  ordering (DNS/routes cleaned before `engine.Stop()` releases the
+  adapter/TUN), and `runPCLink`.
 - `runPCLink` - dials `127.0.0.1:1082` (via `adb forward tcp:1082`) while the
   tunnel runs and sends `P\n` immediately and every 5 seconds. The phone marks
   itself connected on accept and uses a 20-second read timeout to clear the
@@ -61,7 +64,9 @@ Key pieces:
   serves `status` and `down`.
 - `adbmanager.go` - finds a device in `device` state, prefers an `adb`/`adb.exe`
   next to the executable (so the Windows installer's bundled adb is used),
-  forwards `tcp:1080`, `tcp:1081` and `tcp:1082`, and removes them on cleanup.
+  forwards `tcp:1080`, `tcp:1081` and `tcp:1082`, recreates missing forwards
+  with `EnsureForwards` (checking `adb forward --list` against the active
+  serial), and removes them on cleanup.
 - `tray_windows.go` / `tray_ui_windows.go` - Windows tray app and connecting
   progress window (see below).
 - `previous_tether_windows.go` - pauses an optional pre-existing USB-tethering
@@ -78,15 +83,27 @@ Key pieces:
 - Pure Win32 tray icon; no console window stays visible. If not elevated, it
   relaunches itself with `runas`.
 - **Left-click** toggles connect/disconnect. **Right-click** opens the menu:
-  Connect/Disconnect, Auto-connect (watch phone), status, Open log, Exit.
+  Connect/Disconnect, Auto-connect (watch phone), status, Open log,
+  Help / About `<version>`, Website, Email, GitHub, Exit.
+- **Help / About**: shows the built-in PC client version, quick connection
+  steps, developer name and clickable website/email/GitHub menu entries
+  (`https://devuspk.netlify.app/`, `umairdevus@gmail.com`,
+  `https://github.com/DevUs-lab/PCTether`).
 - **Connecting feedback**: `beginLoading` shows an indeterminate progress
   window near the tray with the current step (`Checking phone...`,
   `Switching connection...`, `Starting tunnel...`). It closes on success or
   error.
 - **Notifications**: balloon notifications on Connected, Disconnected, and all
   errors (phone not connected, phone app not started, tunnel start failure,
-  unexpected stop, restore timeout). Identical repeated notifications are
-  deduplicated so auto-retry does not spam.
+  unexpected stop, connection lost, restore timeout). Identical repeated
+  notifications are deduplicated so auto-retry does not spam.
+- **Connection health**: while connected, the tunnel watchdog checks every 2
+  seconds. Missing adb forwards are restored first, so brief USB/adb blips
+  recover without disconnecting. A dead proxy (connection refused/closed)
+  stops the tunnel after two checks and the tray shows
+  `Connection lost - click tray icon to retry` within a few seconds; slow
+  proxy replies are retried longer so a busy phone does not cause a false
+  disconnect.
 - **Auto-connect**: enabled by default, persisted in
   `%APPDATA%\PCTether\settings.json` as `auto_connect`. Polls `adb devices`
   every 3 seconds. A manual Disconnect pauses auto-connect until the next
@@ -102,13 +119,13 @@ Key pieces:
 ## Installer
 
 `installer/PCTether.iss` compiles with Inno Setup 6 (`ISCC.exe`) to
-`release/PCTetherSetup-v0.1.1.exe`. It installs to `Program Files\PCTether`
+`release/PCTetherSetup-v0.1.2.exe`. It installs to `Program Files\PCTether`
 with:
 
 - `pctether.exe`, `wintun.dll`
 - bundled `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`
 - `Start-PCTether.ps1`, `Stop-PCTether.ps1`, `README-WINDOWS.txt`
-- optional copy of `PCTether-v0.1.1-android.apk`
+- optional copy of `PCTether-v0.1.2-android.apk`
 - Desktop and Start Menu shortcuts launching `pctether.exe tray`
 - optional sign-in startup shortcut launching `pctether.exe tray`
 - uninstall entry that stops the tray/tunnel before removing files
@@ -152,7 +169,15 @@ pctether status   Show tunnel status and usage counters
 pctether auto     Watch for phone plug/unplug and start/stop automatically
 pctether tray     Windows tray app (click icon to connect, auto-connect)
 pctether version  Print client version
+pctether help     Show usage, version and developer links
 ```
+
+- `version` also accepts `-v`, `-version`, `--version`. `help` also accepts
+  `-h`, `--help`.
+- Developer: Umair Saeed - <https://devuspk.netlify.app/> -
+  <umairdevus@gmail.com> - <https://github.com/DevUs-lab/PCTether>.
+- Windows tray **Help / About** shows the version, steps and the same links.
+- The phone app main screen shows the version, help steps and the same links.
 
 - `up` waits for an ADB device, starts tun2socks, sets up
   `adb forward` for 1080/1081/1082, verifies the SOCKS5 no-auth greeting on

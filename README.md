@@ -27,9 +27,9 @@ computer.
 
 ### Windows in 4 steps
 
-1. **Phone:** install `PCTether-v0.1.1-android.apk`, open **PCTether**, allow
+1. **Phone:** install `PCTether-v0.1.2-android.apk`, open **PCTether**, allow
    notifications, and tap **Start**.
-2. **PC:** run `PCTetherSetup-v0.1.1.exe` and click **Next** / **Install** /
+2. **PC:** run `PCTetherSetup-v0.1.2.exe` and click **Next** / **Install** /
    **Finish**.
 3. **Cable:** connect the phone with a USB data cable. On the phone, turn on
    **Developer options -> USB debugging** and tap **Allow** when asked.
@@ -53,20 +53,29 @@ Start the phone app first, connect the USB cable, and enable USB debugging.
 If the PC says the phone is not connected, see
 [Common problems and fixes](#common-problems-and-fixes).
 
-## What's new in v0.1.1
+## What's new in v0.1.2
 
+- **Connection health checks** - the PC now checks the `adb` forwards and the
+  phone proxy while connected. If a forward disappears after a brief USB/adb
+  blip, it is recreated automatically. If the phone app stops, the tray
+  switches to **Connection lost** / **Disconnected** within a few seconds
+  instead of staying **Connected**.
 - **Windows tray app** - click the tray icon to connect or disconnect, right
   click for the menu, and let Auto-connect watch for the phone over USB.
 - **Connecting feedback and notifications** - a small progress window appears
   while connecting; the tray notifies you when connected, disconnected, or if
   something needs attention.
-- **Windows one-click installer** - `PCTetherSetup-v0.1.1.exe` includes the
+- **Windows one-click installer** - `PCTetherSetup-v0.1.2.exe` includes the
   tray app, Wintun, `adb`, shortcuts, optional sign-in start and an optional
   copy of the Android APK.
 - **UDP / QUIC support** - UDP datagrams travel over a dedicated TCP relay
   through `adb`, so DNS, QUIC/HTTP3 and UDP apps can work through the phone.
 - **Phone connection indicator** - the phone app shows
   `Phone is connected with PC` while the PC tunnel is active.
+- **Help & About on PC and phone** - both sides show the version, quick
+  connection steps and clickable links for the developer website, email and
+  GitHub. On Windows, right-click the tray icon and choose **Help / About**;
+  on the phone, they appear on the main screen.
 - **Linux update** - the Linux amd64/arm64 client includes the same UDP relay
   and PC-link support, with an updated installer and test script.
 
@@ -77,9 +86,9 @@ Get everything from the **Releases page**:
 
 | Device | Download this file |
 |--------|--------------------|
-| Windows PC (64-bit) - recommended | `PCTetherSetup-v0.1.1.exe` |
-| Windows PC (64-bit) - portable | `PCTether-v0.1.1-windows-x64.zip` |
-| Android phone | `PCTether-v0.1.1-android.apk` |
+| Windows PC (64-bit) - recommended | `PCTetherSetup-v0.1.2.exe` |
+| Windows PC (64-bit) - portable | `PCTether-v0.1.2-windows-x64.zip` |
+| Android phone | `PCTether-v0.1.2-android.apk` |
 | Linux PC (x86_64) | `pctether-linux-amd64.tar.gz` |
 | Linux PC (aarch64) | `pctether-linux-arm64.tar.gz` |
 | Linux one-line installer | `install.sh` |
@@ -87,7 +96,7 @@ Get everything from the **Releases page**:
 
 **Verify downloads (optional):** on Linux run
 `sha256sum -c --ignore-missing SHA256SUMS.txt`. On Windows PowerShell run
-`Get-FileHash .\PCTetherSetup-v0.1.1.exe -Algorithm SHA256` and compare the
+`Get-FileHash .\PCTetherSetup-v0.1.2.exe -Algorithm SHA256` and compare the
 result with `SHA256SUMS.txt`. The Android APK is signed with certificate
 SHA-256 fingerprint
 `85:4D:BA:4F:29:C9:E6:0D:67:EB:F1:55:6C:F4:EE:A3:AF:E9:18:95:45:9B:A4:7C:98:E2:36:AB:D4:9C:FA:05`.
@@ -101,9 +110,9 @@ SHA-256 fingerprint
    **Allow USB debugging?** prompt on the phone. The list must say `device`.
 4. Install the APK over USB:
    ```powershell
-   adb install -r PCTether-v0.1.1-android.apk
+   adb install -r PCTether-v0.1.2-android.apk
    ```
-   Or copy `PCTether-v0.1.1-android.apk` to the phone and tap it (allow
+   Or copy `PCTether-v0.1.2-android.apk` to the phone and tap it (allow
    "Install unknown apps"), or use the optional APK copy installed with the
    Windows installer.
 5. Open **PCTether**, allow notifications when asked, and tap **Start**.
@@ -123,14 +132,14 @@ manually on the phone; the PC app does not automate the phone UI.
 
 ### Option A - one-click installer (recommended)
 
-1. Download `PCTetherSetup-v0.1.1.exe` and run it.
+1. Download `PCTetherSetup-v0.1.2.exe` and run it.
 2. Click **Next** / **Install** / **Finish**. Administrator approval is
    requested when the installer starts.
 3. The installer places PCTether in `Program Files\PCTether` and bundles:
    - `pctether.exe` and `wintun.dll`
    - `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`
    - `Start-PCTether.ps1`, `Stop-PCTether.ps1`, `README-WINDOWS.txt`
-   - optional copy of `PCTether-v0.1.1-android.apk`
+   - optional copy of `PCTether-v0.1.2-android.apk`
 4. Choose the optional tasks during setup:
    - create a Desktop shortcut (default on)
    - start PCTether automatically when you sign in (optional)
@@ -157,7 +166,7 @@ stops the tunnel and restores the previous connection before quitting.
 
 ### Option B - portable zip or command line
 
-`PCTether-v0.1.1-windows-x64.zip` contains `pctether.exe`, `wintun.dll`,
+`PCTether-v0.1.2-windows-x64.zip` contains `pctether.exe`, `wintun.dll`,
 `adb.exe`, the two `AdbWin*.dll` files, `README-WINDOWS.txt`,
 `Start-PCTether.ps1` and `Stop-PCTether.ps1`. Keep the files together in one
 folder.
@@ -254,6 +263,7 @@ cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
 | Speed is slow | Check phone signal, use a direct USB data port (no hub), close other heavy apps on the phone, and run `bench_phase6.ps1`. |
 | Phone VPN is on | PCTether works through the phone's active VPN automatically and never disconnects it. Verify the exit IP with `curl --socks5-hostname 127.0.0.1:1080 https://ifconfig.me` (should match the VPN IP). |
 | Phone still says `Not connected to PC` | Start the tunnel from the PC tray (or `pctether up`), keep the USB cable connected, and check `adb forward --list` includes `tcp:1082`. |
+| Phone app stopped while connected | Within a few seconds the PC tray changes to `Connection lost` (or restores your previous connection) and shows a notification. Start **PCTether** on the phone again, then click the tray icon to reconnect. |
 | Still stuck | Collect `pctether status`, the phone app screen/status, `adb devices`, and the console output; run `pctether\test_phase4_windows.ps1` (Windows) or `sudo bash test_phase3_linux.sh` (Linux), then open an issue at <https://github.com/DevUs-lab/PCTether/issues>. |
 
 ## How it works
@@ -292,7 +302,11 @@ cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
   `10.1.19.2:53` (fallback `127.0.0.1:53`) and forwards each query over
   DNS-over-TCP through SOCKS5 to `8.8.8.8:53`, caching answers for 60 seconds
   and returning SERVFAIL on upstream errors. Bytes and headers are never
-  rewritten.
+  rewritten. While the tunnel is up, a watchdog checks `adb devices`,
+  recreates any missing `tcp:1080`/`tcp:1081`/`tcp:1082` forwards, and tests
+  the phone SOCKS5 proxy with a no-auth greeting; a dead proxy stops the
+  tunnel cleanly so the tray shows the real connection state, while slow
+  replies are retried briefly to tolerate a busy phone.
 
 ## CLI reference
 
@@ -495,7 +509,7 @@ from `pctether-icons/windows/pctether.ico`); Linux builds ignore it.
 ### Windows installer
 
 Install Inno Setup 6, then compile `installer\PCTether.iss` with
-`ISCC.exe`. The output is `release\PCTetherSetup-v0.1.1.exe`.
+`ISCC.exe`. The output is `release\PCTetherSetup-v0.1.2.exe`.
 
 ## Requirements
 
@@ -584,11 +598,22 @@ pctether/           Go PC client (Windows + Linux)
   test_phase3_linux.sh
   test_phase4_windows.ps1
   bench_phase6.ps1  / bench_results.md
-installer/          Inno Setup script for PCTetherSetup-v0.1.1.exe
+installer/          Inno Setup script for PCTetherSetup-v0.1.2.exe
 release/            install.sh, Windows/Linux packages and checksums
 ```
 
 See `pctether/README.md` for implementation details and PC-client testing.
+
+## Help and contact
+
+- **PC:** `pctether help`, `pctether version`, or right-click the Windows tray
+  icon and choose **Help / About PCTether v0.1.2**.
+- **Phone:** open **PCTether**; the version, quick steps and links are shown
+  on the main screen.
+- **Developer:** Umair Saeed
+  - Website: <https://devuspk.netlify.app/>
+  - Email: <umairdevus@gmail.com>
+  - GitHub: <https://github.com/DevUs-lab/PCTether>
 
 ## License
 
