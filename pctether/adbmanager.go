@@ -45,7 +45,9 @@ func (m *ADBManager) Forward() error {
 		args = append(args, "-s", m.deviceSerial)
 	}
 	args = append(args, "forward", forwardSpec, forwardSpec)
-	out, err := exec.Command("adb", args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "adb", args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("adb forward: %s: %w", out, err)
 	}
@@ -59,7 +61,9 @@ func (m *ADBManager) RemoveForward() {
 		args = append(args, "-s", m.deviceSerial)
 	}
 	args = append(args, "forward", "--remove", forwardSpec)
-	_ = exec.Command("adb", args...).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "adb", args...).Run()
 }
 
 // DeviceSerial returns the serial of the connected device.
@@ -67,7 +71,9 @@ func (m *ADBManager) DeviceSerial() string { return m.deviceSerial }
 
 // findDevice runs adb devices and returns the serial of the first 'device' entry.
 func findDevice() (string, error) {
-	out, err := exec.Command("adb", "devices").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "adb", "devices").Output()
 	if err != nil {
 		return "", fmt.Errorf("adb devices: %w", err)
 	}

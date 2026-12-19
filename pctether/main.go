@@ -159,14 +159,31 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 		if dns != nil {
 			dns.Stop()
 		}
+		log.Println("Cleanup: removing routes and DNS")
 		// Adapter routes/DNS must be removed while the interface still exists.
 		adp.Cleanup()
 		if engineStarted {
-			engine.Stop()
+			log.Println("Cleanup: stopping engine")
+			done := make(chan struct{})
+			go func() {
+				engine.Stop()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(6 * time.Second):
+				// Never let a stuck netstack shutdown keep the adapter/routes
+				// alive or leave Ctrl+C hanging. The process exit releases the
+				// Wintun session; the launcher/stop script removes any leftover
+				// adapter if Windows keeps it.
+				log.Println("Cleanup: engine stop timed out")
+			}
 		}
 		if forwardSet {
+			log.Println("Cleanup: removing adb forward")
 			adb.RemoveForward()
 		}
+		log.Println("Cleanup: done")
 	}()
 
 	statistic.DefaultManager.ResetStatistic()

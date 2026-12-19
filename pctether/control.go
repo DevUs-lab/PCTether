@@ -283,13 +283,19 @@ func cmdDown() error {
 		return fmt.Errorf("stop request: HTTP %d", resp.StatusCode)
 	}
 
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
+	lastStatus := ""
 	for time.Now().Before(deadline) {
-		if _, err := queryStatus(st); err != nil {
+		info, err := queryStatus(st)
+		if err != nil {
 			fmt.Println("pctether stopped")
 			return nil
 		}
+		lastStatus = info.Status
 		time.Sleep(100 * time.Millisecond)
 	}
-	return fmt.Errorf("pctether did not stop within 15s")
+	if lastStatus == "" {
+		lastStatus = "unknown"
+	}
+	return fmt.Errorf("pctether did not stop within 30s (status: %s)", lastStatus)
 }

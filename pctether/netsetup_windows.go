@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -322,7 +323,9 @@ func dnsServersContain(name, ip string) bool {
 
 // runPS runs a PowerShell command and returns any error.
 func runPS(cmd string) error {
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("powershell: %s: %w", strings.TrimSpace(string(out)), err)
 	}
