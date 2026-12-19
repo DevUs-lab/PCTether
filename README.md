@@ -61,6 +61,9 @@ If the PC says the phone is not connected, see
   switches to **Connection lost** / **Disconnected** within a few seconds
   instead of staying **Connected**. Clicking the tray icon while a previous
   connection is restoring cancels that restore and reconnects immediately.
+  Heavy phone traffic no longer causes false disconnects: the phone relay
+  uses a dedicated thread pool and busy timeout replies are retried for about
+  18 seconds.
 - **Windows tray app** - click the tray icon to connect or disconnect, right
   click for the menu, and let Auto-connect watch for the phone over USB.
 - **Connecting feedback and notifications** - a small progress window appears
@@ -307,7 +310,7 @@ cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
   recreates any missing `tcp:1080`/`tcp:1081`/`tcp:1082` forwards, and tests
   the phone SOCKS5 proxy with a no-auth greeting; a dead proxy stops the
   tunnel cleanly so the tray shows the real connection state, while slow
-  replies are retried briefly to tolerate a busy phone.
+  replies are retried for about 18 seconds to tolerate a busy phone.
 
 ## CLI reference
 

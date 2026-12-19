@@ -336,7 +336,7 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 					// (connection refused/reset/EOF): treat that as a hard
 					// failure. A timeout can also happen when the phone is
 					// busy with other traffic, so retry it longer before
-					// tearing down a working tunnel.
+					// tearing down a working tunnel (~18s at 3s per probe).
 					var ne net.Error
 					if errors.As(perr, &ne) && ne.Timeout() {
 						softUnhealthy++
@@ -345,7 +345,7 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 							recovering = true
 							log.Printf("Tunnel health check timed out (%v) - retrying", perr)
 						}
-						if softUnhealthy >= 5 {
+						if softUnhealthy >= 6 {
 							log.Println("Tunnel connection lost - stopping so it can reconnect")
 							close(connLost)
 							cancel()
@@ -535,7 +535,7 @@ func waitForProxy(ctx context.Context, addr string, timeout time.Duration) error
 // socks5Greeting performs the no-auth method negotiation to confirm the
 // listener on the other end really is the PCTether SOCKS5 app.
 func socks5Greeting(c net.Conn) error {
-	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
 		return fmt.Errorf("socks5 greeting write: %w", err)
 	}

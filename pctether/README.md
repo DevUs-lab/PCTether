@@ -102,8 +102,10 @@ Key pieces:
   recover without disconnecting. A dead proxy (connection refused/closed)
   stops the tunnel after two checks and the tray shows
   `Connection lost - click tray icon to retry` within a few seconds; slow
-  proxy replies are retried longer so a busy phone does not cause a false
-  disconnect.
+  proxy replies are retried for about 18 seconds so a busy phone does not
+  cause a false disconnect. On the phone, blocking socket relays run on a
+  dedicated cached thread pool instead of `Dispatchers.IO`, so heavy traffic
+  with many open connections cannot starve new SOCKS5 greetings.
 - **Reconnect while restoring**: if a previous-connection restore is still
   running, clicking Connect checks the phone/app first and, when ready,
   cancels the restore and starts PCTether immediately instead of staying on

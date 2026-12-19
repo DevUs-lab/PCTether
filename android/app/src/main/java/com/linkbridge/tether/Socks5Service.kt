@@ -10,8 +10,8 @@ import android.os.IBinder
 import android.util.Log
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,6 +25,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.Collections
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 class Socks5Service : LifecycleService() {
@@ -65,6 +66,14 @@ class Socks5Service : LifecycleService() {
     val bytesReceived = AtomicLong(0)
     val activeConnections = AtomicLong(0)
 
+    // Blocking socket relays must not share Dispatchers.IO: its 64-thread
+    // limit can be fully occupied by ~30 long-lived connections, starving
+    // accept and SOCKS5 greeting handling until the PC health check times out.
+    private val ioExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "pctether-io").apply { isDaemon = true }
+    }
+    private val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
     private var udpServerSocket: ServerSocket? = null
@@ -96,6 +105,7 @@ class Socks5Service : LifecycleService() {
 
     override fun onDestroy() {
         stopProxy()
+        ioDispatcher.close()
         super.onDestroy()
     }
 
@@ -110,7 +120,7 @@ class Socks5Service : LifecycleService() {
 
         startForeground(NOTIF_ID, buildNotification(notificationText()))
 
-        acceptJob = lifecycleScope.launch(Dispatchers.IO) {
+        acceptJob = lifecycleScope.launch(ioDispatcher) {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
@@ -138,7 +148,7 @@ class Socks5Service : LifecycleService() {
             }
         }
 
-        udpAcceptJob = lifecycleScope.launch(Dispatchers.IO) {
+        udpAcceptJob = lifecycleScope.launch(ioDispatcher) {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
@@ -157,7 +167,7 @@ class Socks5Service : LifecycleService() {
             }
         }
 
-        pcLinkJob = lifecycleScope.launch(Dispatchers.IO) {
+        pcLinkJob = lifecycleScope.launch(ioDispatcher) {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
@@ -180,7 +190,7 @@ class Socks5Service : LifecycleService() {
 
     // Keeps the "connected to PC" indicator in sync with the PC heartbeat
     // connection (adb forward tcp:1082).
-    private suspend fun handlePcLink(client: Socket) = withContext(Dispatchers.IO) {
+    private suspend fun handlePcLink(client: Socket) = withContext(ioDispatcher) {
         try {
             client.tcpNoDelay = true
             // The PC sends a heartbeat every 5 seconds. If none arrives for
@@ -244,7 +254,7 @@ class Socks5Service : LifecycleService() {
 
     // ── SOCKS5 handler ─────────────────────────────────────────────────────
 
-    private suspend fun handleClient(client: Socket) = withContext(Dispatchers.IO) {
+    private suspend fun handleClient(client: Socket) = withContext(ioDispatcher) {
         activeConnections.incrementAndGet()
         try {
             client.soTimeout = IDLE_TIMEOUT_MS.toInt()
@@ -353,7 +363,7 @@ class Socks5Service : LifecycleService() {
     // Protocol: 1-byte version, 1-byte ATYP (1=IPv4, 4=IPv6, 3=domain),
     // address bytes, 2-byte big-endian port; then frames of
     // 2-byte big-endian length + UDP payload in both directions.
-    private suspend fun handleUdpRelay(client: Socket) = withContext(Dispatchers.IO) {
+    private suspend fun handleUdpRelay(client: Socket) = withContext(ioDispatcher) {
         activeConnections.incrementAndGet()
         var upstream: UdpUpstream? = null
         try {
@@ -410,7 +420,6 @@ class Socks5Service : LifecycleService() {
                         inp.readFully(payload)
                         up.send(payload, len)
                         bytesSent.addAndGet(len.toLong())
-                        Log.i(TAG, "UDP sent $len bytes to $host:$port (local=${sock.localAddress}:${sock.localPort})")
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "UDP send loop $host:$port: ${e.message}")
@@ -452,7 +461,6 @@ class Socks5Service : LifecycleService() {
                         len -= headerLen
                     }
                     if (len <= 0) continue
-                    Log.i(TAG, "UDP received $len bytes from ${pkt.address}:${pkt.port}")
                     val frame = ByteArray(2 + len)
                     frame[0] = ((len shr 8) and 0xff).toByte()
                     frame[1] = (len and 0xff).toByte()
