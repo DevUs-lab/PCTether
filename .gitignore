@@ -34,3 +34,8 @@ pctether/wintun.dll
 # Release signing key (never commit)
 android/app/*.keystore
 android/app/*.jks
+
+# Release packages (published as GitHub release assets, not source)
+release/*.zip
+release/*.exe
+release/*.tar.gz
