@@ -38,6 +38,18 @@ if ($CheckCleanup) {
         Fail "DNS still points at $ADAPTER_IP on: $(($dnsLeft.InterfaceAlias) -join ', ')"
     }
     Pass "No adapter DNS points at tunnel relay $ADAPTER_IP"
+    $adbCmd = Get-Command adb.exe -ErrorAction SilentlyContinue
+    if (-not $adbCmd) {
+        $localAdb = Join-Path $PSScriptRoot "adb.exe"
+        if (Test-Path $localAdb) { $adbCmd = Get-Item $localAdb }
+    }
+    if ($adbCmd) {
+        $fwdLeft = (& $adbCmd.Source forward --list 2>$null | Out-String)
+        if ($fwdLeft -match 'tcp:(1080|1081|1082)\b') {
+            Fail "adb forwards tcp:1080/1081/1082 still present"
+        }
+        Pass "adb forwards removed"
+    }
     exit 0
 }
 
@@ -129,13 +141,25 @@ $route = $best | Where-Object {
     $_.DestinationPrefix -in @("0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1")
 } | Select-Object -First 1
 if (-not $route -or $route.InterfaceAlias -ne $IFACE) {
-    Fail "Best route to 1.1.1.1 uses '$($route.InterfaceAlias)' (prefix '$($route.DestinationPrefix)'), expected $IFACE (is PdaNet/another VPN still active?)"
+    Fail "Best route to 1.1.1.1 uses '$($route.InterfaceAlias)' (prefix '$($route.DestinationPrefix)'), expected $IFACE (is another tether/VPN adapter still active?)"
 }
 Pass "PCTether is the best route to the internet (prefix $($route.DestinationPrefix), next hop $($route.NextHop))"
 
-# 6. adb forward
-adb forward tcp:1080 tcp:1080 | Out-Null
-Pass "adb forward tcp:1080 tcp:1080"
+# 6. adb forwards (tcp:1080 SOCKS5, tcp:1081 UDP relay, tcp:1082 PC link)
+$adbCmd = Get-Command adb.exe -ErrorAction SilentlyContinue
+if (-not $adbCmd) {
+    $localAdb = Join-Path $PSScriptRoot "adb.exe"
+    if (Test-Path $localAdb) { $adbCmd = Get-Item $localAdb }
+}
+if (-not $adbCmd) { Fail "adb.exe not found in PATH or next to this script" }
+$adb = $adbCmd.Source
+$fwd = (& $adb forward --list 2>$null | Out-String)
+foreach ($spec in @("tcp:1080", "tcp:1081", "tcp:1082")) {
+    if ($fwd -notmatch [regex]::Escape($spec)) {
+        Fail "adb forward $spec missing (running tunnel must create 1080/1081/1082)"
+    }
+}
+Pass "adb forwards tcp:1080, tcp:1081 and tcp:1082 present"
 
 Write-Host ""
 Write-Host "=== Connectivity Tests ===" -ForegroundColor Cyan
@@ -153,6 +177,16 @@ try {
     Pass "DNS www.msftconnecttest.com -> $msIP"
 } catch {
     Fail "DNS www.msftconnecttest.com failed: $_"
+}
+
+# 7b. UDP DNS through the relay (explicit server 8.8.8.8 bypasses the local DNS relay)
+try {
+    $udp = Resolve-DnsName example.com -Type A -Server 8.8.8.8 -DnsOnly -ErrorAction Stop
+    $udpIP = ($udp | Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress
+    if (-not $udpIP) { throw "no A record returned" }
+    Pass "UDP DNS via relay to 8.8.8.8 -> $udpIP"
+} catch {
+    Fail "UDP DNS via relay to 8.8.8.8 failed: $_"
 }
 
 # 8. HTTPS

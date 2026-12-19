@@ -12,7 +12,7 @@ import (
 // verifies that a lookup of example.com returns at least one A record.
 //
 // Prerequisites (run with `go test -v -run TestDNSRelay`):
-//   - The LinkBridge app is running on the phone with SOCKS5 server started
+//   - The PCTether app is running on the phone with SOCKS5 server started
 //   - adb forward tcp:1080 tcp:1080 is active on the PC
 func TestDNSRelayResolvesExampleCom(t *testing.T) {
 	testDNSRelay(t, "example.com", "127.0.0.1:15353")

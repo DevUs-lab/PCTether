@@ -48,10 +48,10 @@ func (a *WintunAdapter) Create(name string) error {
 		return fmt.Errorf("wintun.dll not found next to %s - download it from https://wintun.net and place it beside pctether.exe", exe)
 	}
 
-	// PdaNet (or any other adapter) already holding our static IP would make
+	// Another tether adapter already holding our static IP would make
 	// CreateUnicastIpAddressEntry fail later with an opaque error.
 	if other := conflictingIPv4Adapter(name, adapterIP); other != "" {
-		return fmt.Errorf("IP %s is already assigned to adapter %q - close PdaNetPC and disable the PdaNet adapter before starting PCTether", adapterIP, other)
+		return fmt.Errorf("IP %s is already assigned to adapter %q - disable that adapter or close the other tethering app before starting PCTether", adapterIP, other)
 	}
 	return nil
 }

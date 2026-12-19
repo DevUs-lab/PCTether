@@ -37,6 +37,16 @@
         android:layout_height="wrap_content"
         android:text="Status: stopped"
         android:textSize="16sp"
+        android:layout_marginBottom="8dp" />
+
+    <TextView
+        android:id="@+id/tvPcStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Not connected to PC"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:textColor="#888888"
         android:layout_marginBottom="16dp" />
 
     <TextView

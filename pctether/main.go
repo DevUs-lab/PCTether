@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -21,10 +22,11 @@ const (
 	gatewayIP   = "10.1.19.1"
 	adapterCIDR = "24"
 	adapterMTU  = 1500
-	proxyURL    = "socks5://127.0.0.1:1080"
+	proxyURL    = "pctether://127.0.0.1:1080?udp=127.0.0.1:1081"
 	dnsListen   = "10.1.19.2:53"
 	dnsFallback = "127.0.0.1:53"
 	socksAddr   = "127.0.0.1:1080"
+	pcLinkAddr  = "127.0.0.1:1082"
 
 	// Auto-connect / device-disconnect poll interval.
 	pollInterval = 2 * time.Second
@@ -32,7 +34,7 @@ const (
 	statsInterval = 10 * time.Second
 	// Time to wait for the phone SOCKS5 server after adb forward.
 	proxyWait = 5 * time.Second
-	clientVer = "v0.1.0"
+	clientVer = "v0.1.1"
 )
 
 var errPhoneDisconnected = errors.New("phone disconnected")
@@ -44,9 +46,14 @@ func main() {
 	cmd := "up"
 	if len(os.Args) >= 2 {
 		cmd = os.Args[1]
+	} else if runtime.GOOS == "windows" {
+		// Double-clicking pctether.exe starts the tray app.
+		cmd = "tray"
 	}
 
 	switch cmd {
+	case "tray":
+		cmdTray()
 	case "up":
 		if err := cmdUp(); err != nil {
 			log.Printf("Error: %v", err)
@@ -79,6 +86,7 @@ Usage:
   pctether down     Stop a running tunnel cleanly
   pctether status   Show tunnel status and usage counters
   pctether auto     Watch for phone plug/unplug and start/stop automatically
+  pctether tray     Windows tray app (click icon to connect, auto-connect)
   pctether version  Print version
 
 Requirements:
@@ -88,7 +96,7 @@ Requirements:
 `)
 }
 
-// ── 'up' command ──────────────────────────────────────────────────────────────
+// ---- 'up' command ----
 
 func cmdUp() error {
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -241,9 +249,12 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	ctl.setDNS(dnsAddr, dns)
 	ctl.setStatus("running")
 
-	log.Printf("Tunnel UP - adapter %s (%s/%s)  proxy %s  dns %s -> %s over TCP/SOCKS5",
+	log.Printf("Tunnel UP - adapter %s (%s/%s)  proxy %s  dns %s -> %s over TCP/SOCKS5  udp relay tcp:1081",
 		adapterName, adapterIP, adapterCIDR, socksAddr, dnsAddr, upstreamDNS)
 	log.Println("Press Ctrl+C to stop.")
+
+	// Tell the phone app the PC tunnel is active (shown on the phone screen).
+	go runPCLink(runCtx)
 
 	// 8. Periodic usage stats.
 	go func() {
@@ -294,7 +305,7 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	return nil
 }
 
-// ── 'auto' command ────────────────────────────────────────────────────────────
+// ---- 'auto' command ----
 
 func cmdAuto() {
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -342,7 +353,7 @@ func cmdAuto() {
 	}
 }
 
-// ── 'status' command ──────────────────────────────────────────────────────────
+// ---- 'status' command ----
 
 func cmdStatus() {
 	st, err := readStateFile()
@@ -378,7 +389,7 @@ func printStats(ctl *controlServer) {
 		s.ActiveConnections, s.DNSQueries, s.DNSCacheHits)
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ---- Helpers ----
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
@@ -416,7 +427,7 @@ func waitForProxy(ctx context.Context, addr string, timeout time.Duration) error
 }
 
 // socks5Greeting performs the no-auth method negotiation to confirm the
-// listener on the other end really is the LinkBridge SOCKS5 app.
+// listener on the other end really is the PCTether SOCKS5 app.
 func socks5Greeting(c net.Conn) error {
 	_ = c.SetDeadline(time.Now().Add(time.Second))
 	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
@@ -442,5 +453,62 @@ func formatBytes(n int64) string {
 		return fmt.Sprintf("%.1f KB", float64(n)/1_000)
 	default:
 		return fmt.Sprintf("%d B", n)
+	}
+}
+
+// runPCLink keeps a small TCP connection to the phone app (adb forward
+// tcp:1082) alive while the tunnel is up, sending a periodic heartbeat. The
+// phone shows "Phone is connected with PC" while this link is open and clears
+// it when the PC stops or the USB cable is unplugged.
+func runPCLink(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		d := net.Dialer{Timeout: 2 * time.Second}
+		c, err := d.DialContext(ctx, "tcp", pcLinkAddr)
+		if err != nil {
+			if !sleepCtx(ctx, 2*time.Second) {
+				return
+			}
+			continue
+		}
+		log.Println("PC link connected to phone")
+		writeErr := make(chan error, 1)
+		hbCtx, hbCancel := context.WithCancel(ctx)
+		go func(conn net.Conn) {
+			defer conn.Close()
+			if _, err := conn.Write([]byte("P\n")); err != nil {
+				writeErr <- err
+				return
+			}
+			t := time.NewTicker(5 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-hbCtx.Done():
+					writeErr <- hbCtx.Err()
+					return
+				case <-t.C:
+					if _, err := conn.Write([]byte("P\n")); err != nil {
+						writeErr <- err
+						return
+					}
+				}
+			}
+		}(c)
+		select {
+		case <-ctx.Done():
+			hbCancel()
+			_ = c.Close()
+			return
+		case <-writeErr:
+			hbCancel()
+			_ = c.Close()
+			log.Println("PC link to phone lost - reconnecting")
+		}
+		if !sleepCtx(ctx, time.Second) {
+			return
+		}
 	}
 }

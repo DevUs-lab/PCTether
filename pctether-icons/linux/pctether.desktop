@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=PCTether
-Comment=Share your phone's internet over USB
-Exec=pctether
+Comment=Connect PC internet through your phone over USB
+Exec=sudo pctether up
 Icon=pctether
-Terminal=false
+Terminal=true
 Categories=Network;
+Keywords=usb;tether;internet;

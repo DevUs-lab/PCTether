@@ -1,15 +1,15 @@
-# Phase 6: Speed benchmark - LinkBridge vs PdaNet vs Phone alone
+# Phase 6: Speed benchmark - PCTether vs baseline tether vs phone alone
 # Run after pctether.exe is up and working (Phase 4 live test passed).
 # Results are appended to bench_results.md in this directory.
 #
-# Usage (Administrator PowerShell, tunnel running for -Mode linkbridge):
-#   .\bench_phase6.ps1 -Mode linkbridge
-#   .\bench_phase6.ps1 -Mode pdanet
+# Usage (Administrator PowerShell, tunnel running for -Mode pctether):
+#   .\bench_phase6.ps1 -Mode pctether
+#   .\bench_phase6.ps1 -Mode baseline
 #   .\bench_phase6.ps1 -Mode phone      # direct USB tether or hotspot
 
 param(
-    [ValidateSet("linkbridge","pdanet","phone")]
-    [string]$Mode = "linkbridge",
+    [ValidateSet("pctether","baseline","phone")]
+    [string]$Mode = "pctether",
     [int]$Runs = 3,
     # Payload size per run. Default 100 MB; use a smaller size on slow links.
     [long]$Bytes = 104857600,

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -26,6 +27,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var btnToggle: Button
     private lateinit var tvStatus: TextView
+    private lateinit var tvPcStatus: TextView
     private lateinit var tvStats: TextView
 
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -55,11 +57,13 @@ class MainActivity : AppCompatActivity() {
             val sent     = intent.getLongExtra("sent", 0)
             val received = intent.getLongExtra("received", 0)
             val conns    = intent.getLongExtra("connections", 0)
+            val pcLinked = intent.getBooleanExtra("pc_connected", false)
 
             runOnUiThread {
                 tvStatus.text = "Status: $status"
                 tvStats.text  = "↑ ${formatBytes(sent)}  ↓ ${formatBytes(received)}  connections: $conns"
                 btnToggle.text = if (status == "running") "Stop" else "Start"
+                updatePcStatus(pcLinked)
             }
         }
     }
@@ -70,6 +74,7 @@ class MainActivity : AppCompatActivity() {
 
         btnToggle = findViewById(R.id.btnToggle)
         tvStatus  = findViewById(R.id.tvStatus)
+        tvPcStatus = findViewById(R.id.tvPcStatus)
         tvStats   = findViewById(R.id.tvStats)
 
         btnToggle.setOnClickListener {
@@ -124,7 +129,18 @@ class MainActivity : AppCompatActivity() {
         val svc = service ?: return
         tvStatus.text  = if (svc.isRunning) "Status: running" else "Status: stopped"
         btnToggle.text = if (svc.isRunning) "Stop" else "Start"
+        updatePcStatus(svc.pcConnected)
         updateStats()
+    }
+
+    private fun updatePcStatus(connected: Boolean) {
+        if (connected) {
+            tvPcStatus.text = "Phone is connected with PC"
+            tvPcStatus.setTextColor(Color.rgb(46, 125, 50))
+        } else {
+            tvPcStatus.text = "Not connected to PC"
+            tvPcStatus.setTextColor(Color.rgb(136, 136, 136))
+        }
     }
 
     private fun updateStats() {
