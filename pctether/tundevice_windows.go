@@ -3,9 +3,8 @@
 package main
 
 // tunDevice returns the tun2socks device string for Windows.
-// We pass the GUID so tun2socks reuses the Wintun adapter we
-// already created (and configured the IP on) in Create().
+// tun2socks uses the "tun" driver on all platforms; on Windows
+// it internally uses Wintun (wintun.dll must be next to the exe).
 func tunDevice(adp Adapter) string {
-	wa := adp.(*WintunAdapter)
-	return "tun://" + adapterName + "?GUID=" + wa.GUIDString()
+	return "tun://" + adapterName
 }
