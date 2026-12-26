@@ -68,14 +68,16 @@ const (
 
 	createNoWindow = 0x08000000
 
-	menuConnect = 1001
-	menuAuto    = 1002
-	menuLog     = 1003
-	menuExit    = 1004
-	menuHelp    = 1005
-	menuWebsite = 1006
-	menuEmail   = 1007
-	menuGitHub  = 1008
+	menuConnect    = 1001
+	menuAuto       = 1002
+	menuLog        = 1003
+	menuExit       = 1004
+	menuHelp       = 1005
+	menuWebsite    = 1006
+	menuEmail      = 1007
+	menuGitHub     = 1008
+	menuWifiMode   = 1009
+	menuWifiConfig = 1010
 )
 
 type point struct {
@@ -138,7 +140,10 @@ type trayEvent struct {
 }
 
 type traySettings struct {
-	AutoConnect bool `json:"auto_connect"`
+	AutoConnect bool   `json:"auto_connect"`
+	WifiMode    bool   `json:"wifi_mode"`
+	WifiIP      string `json:"wifi_ip"`
+	WifiToken   string `json:"wifi_token"`
 }
 
 type trayApp struct {
@@ -147,6 +152,9 @@ type trayApp struct {
 
 	mu                       sync.Mutex
 	autoConnect              bool
+	wifiMode                 bool
+	wifiIP                   string
+	wifiToken                string
 	autoPaused               bool
 	phoneConnected           bool
 	deviceAbsentSince        time.Time
@@ -260,6 +268,9 @@ func newTrayApp() *trayApp {
 	s := loadTraySettings()
 	return &trayApp{
 		autoConnect: s.AutoConnect,
+		wifiMode:    s.WifiMode,
+		wifiIP:      s.WifiIP,
+		wifiToken:   s.WifiToken,
 		cmdCh:       make(chan string, 16),
 		eventCh:     make(chan trayEvent, 16),
 	}
@@ -357,13 +368,21 @@ func loadTraySettings() traySettings {
 	var got traySettings
 	if json.Unmarshal(data, &got) == nil {
 		s.AutoConnect = got.AutoConnect
+		s.WifiMode = got.WifiMode
+		s.WifiIP = got.WifiIP
+		s.WifiToken = got.WifiToken
 	}
 	return s
 }
 
 func (a *trayApp) saveTraySettings() {
 	a.mu.Lock()
-	s := traySettings{AutoConnect: a.autoConnect}
+	s := traySettings{
+		AutoConnect: a.autoConnect,
+		WifiMode:    a.wifiMode,
+		WifiIP:      a.wifiIP,
+		WifiToken:   a.wifiToken,
+	}
 	a.mu.Unlock()
 	path := traySettingsPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -532,6 +551,8 @@ func (a *trayApp) showMenu() {
 	starting := a.starting
 	stopping := a.stopping
 	auto := a.autoConnect
+	wifiMode := a.wifiMode
+	wifiIP := a.wifiIP
 	status := a.status
 	a.mu.Unlock()
 
@@ -550,6 +571,20 @@ func (a *trayApp) showMenu() {
 	}
 	appendMenu(menu, autoFlags, menuAuto, "Auto-connect (watch phone)")
 	appendMenu(menu, MF_SEPARATOR, 0, "")
+
+	// Wi-Fi mode section
+	wifiFlags := uintptr(MF_STRING)
+	if wifiMode {
+		wifiFlags |= MF_CHECKED
+	}
+	appendMenu(menu, wifiFlags, menuWifiMode, "Wi-Fi mode")
+	wifiConfigLabel := "Set Phone IP & Token..."
+	if wifiIP != "" {
+		wifiConfigLabel = "Phone IP: " + wifiIP + "  (click to change)"
+	}
+	appendMenu(menu, MF_STRING, menuWifiConfig, wifiConfigLabel)
+	appendMenu(menu, MF_SEPARATOR, 0, "")
+
 	appendMenu(menu, MF_STRING|MF_GRAYED, 0, "Status: "+truncate(status, 50))
 	appendMenu(menu, MF_SEPARATOR, 0, "")
 	appendMenu(menu, MF_STRING, menuLog, "Open log")
@@ -598,6 +633,10 @@ func (a *trayApp) handleMenuCommand(id int) {
 		a.postCmd("toggle")
 	case menuAuto:
 		a.postCmd("auto")
+	case menuWifiMode:
+		a.postCmd("wifitoggle")
+	case menuWifiConfig:
+		a.postCmd("wificonfig")
 	case menuLog:
 		a.postCmd("openlog")
 	case menuHelp:
@@ -614,16 +653,31 @@ func (a *trayApp) handleMenuCommand(id int) {
 }
 
 func (a *trayApp) showHelp() {
-	text := fmt.Sprintf("PCTether %s\r\nUSB tethering via SOCKS5\r\n\r\n"+
-		"How to connect:\r\n"+
-		"1. Connect the phone to this PC with a USB data cable.\r\n"+
+	a.mu.Lock()
+	wifiMode := a.wifiMode
+	wifiIP := a.wifiIP
+	a.mu.Unlock()
+
+	modeDesc := "USB mode (phone connected via USB cable)"
+	if wifiMode {
+		modeDesc = "Wi-Fi mode (phone IP: " + wifiIP + ")"
+	}
+
+	text := fmt.Sprintf("PCTether %s\r\nUSB / Wi-Fi tethering via SOCKS5\r\n\r\n"+
+		"Current mode: %s\r\n\r\n"+
+		"USB mode (default):\r\n"+
+		"1. Connect phone with a USB data cable.\r\n"+
 		"2. Enable USB debugging and accept the PC prompt on the phone.\r\n"+
 		"3. Open PCTether on the phone and tap Start.\r\n"+
-		"4. Click the PCTether tray icon on the PC and choose Connect.\r\n\r\n"+
-		"Keep the phone app running while connected. If the phone app stops,\r\n"+
-		"the PC shows Connection lost within a few seconds.\r\n\r\n"+
+		"4. Left-click the tray icon to Connect.\r\n\r\n"+
+		"Wi-Fi mode:\r\n"+
+		"1. Open PCTether on the phone and tap Start.\r\n"+
+		"2. Turn on Wi-Fi mode on the phone.\r\n"+
+		"3. Right-click the tray icon -> Wi-Fi mode (tick it on).\r\n"+
+		"4. Right-click -> Set Phone IP & Token... and enter what the phone shows.\r\n"+
+		"5. Left-click the tray icon to Connect.\r\n\r\n"+
 		"Developer: %s\r\nWebsite: %s\r\nEmail: %s\r\nGitHub: %s",
-		clientVer, developerName, developerWebsite, developerEmail, developerGitHub)
+		clientVer, modeDesc, developerName, developerWebsite, developerEmail, developerGitHub)
 	messageBox("PCTether "+clientVer+" - Help & About", text, MB_ICONINFORMATION|MB_SETFOREGROUND)
 }
 
@@ -799,6 +853,19 @@ func (a *trayApp) runManager() {
 				} else {
 					a.setStatus("Auto-connect off")
 				}
+			case "wifitoggle":
+				a.mu.Lock()
+				a.wifiMode = !a.wifiMode
+				wifiOn := a.wifiMode
+				a.mu.Unlock()
+				a.saveTraySettings()
+				if wifiOn {
+					a.setStatus("Wi-Fi mode on - set phone IP & token before connecting")
+				} else {
+					a.setStatus("Wi-Fi mode off - USB mode active")
+				}
+			case "wificonfig":
+				a.showWifiConfigDialog()
 			case "openlog":
 				a.openLog()
 			case "exit":
@@ -890,6 +957,13 @@ func (a *trayApp) doStart(manual bool) {
 	a.starting = true
 	a.mu.Unlock()
 
+	// Read Wi-Fi settings once at start so the whole function uses a consistent snapshot.
+	a.mu.Lock()
+	wifiMode := a.wifiMode
+	wifiIP := strings.TrimSpace(a.wifiIP)
+	wifiToken := a.wifiToken
+	a.mu.Unlock()
+
 	a.beginLoading("Connecting...")
 	ok := false
 	defer func() {
@@ -902,11 +976,41 @@ func (a *trayApp) doStart(manual bool) {
 	}()
 
 	a.setStatus("Checking phone...")
-	if _, err := findDevice(); err != nil {
-		a.endLoading()
-		a.setStatus("Phone not connected")
-		a.notify("PCTether", "Phone not connected. Connect the phone with USB debugging enabled, then try again.", NIIF_WARNING)
-		return
+	if wifiMode {
+		if err := probePhoneProxyWifi(wifiIP); err != nil {
+			a.mu.Lock()
+			a.autoPaused = true
+			a.mu.Unlock()
+			a.endLoading()
+			a.setStatus("Cannot reach phone on Wi-Fi")
+			a.notify("PCTether", "Cannot reach the phone at "+wifiIP+".\nMake sure Wi-Fi mode is ON on the phone and both devices are on the same network.", NIIF_WARNING)
+			return
+		}
+	} else {
+		if _, err := findDevice(); err != nil {
+			a.endLoading()
+			a.setStatus("Phone not connected")
+			a.notify("PCTether", "Phone not connected. Connect the phone with USB debugging enabled, then try again.", NIIF_WARNING)
+			return
+		}
+		if err := ensureNotRunning(); err != nil {
+			a.mu.Lock()
+			a.autoPaused = true
+			a.mu.Unlock()
+			a.endLoading()
+			a.setStatus("PCTether is already running")
+			a.notify("PCTether", "Another PCTether tunnel is already running.", NIIF_WARNING)
+			return
+		}
+		if err := probePhoneProxy(); err != nil {
+			a.mu.Lock()
+			a.autoPaused = true
+			a.mu.Unlock()
+			a.endLoading()
+			a.setStatus("Start PCTether on phone")
+			a.notify("PCTether", "Start PCTether on the phone, then connect again.", NIIF_WARNING)
+			return
+		}
 	}
 	if err := ensureNotRunning(); err != nil {
 		a.mu.Lock()
@@ -915,15 +1019,6 @@ func (a *trayApp) doStart(manual bool) {
 		a.endLoading()
 		a.setStatus("PCTether is already running")
 		a.notify("PCTether", "Another PCTether tunnel is already running.", NIIF_WARNING)
-		return
-	}
-	if err := probePhoneProxy(); err != nil {
-		a.mu.Lock()
-		a.autoPaused = true
-		a.mu.Unlock()
-		a.endLoading()
-		a.setStatus("Start PCTether on phone")
-		a.notify("PCTether", "Start PCTether on the phone, then connect again.", NIIF_WARNING)
 		return
 	}
 
@@ -939,6 +1034,20 @@ func (a *trayApp) doStart(manual bool) {
 		a.notify("PCTether", "Could not locate pctether.exe.", NIIF_ERROR)
 		return
 	}
+
+	// Build tunnel args: USB mode or Wi-Fi mode.
+	var tunnelArgs []string
+	if wifiMode {
+		if wifiIP == "" || wifiToken == "" {
+			a.endLoading()
+			a.setStatus("Set phone IP & token first")
+			a.notify("PCTether", "Wi-Fi mode is on but phone IP or token is not set.\nRight-click → Set Phone IP & Token...", NIIF_WARNING)
+			return
+		}
+		tunnelArgs = []string{"up", "--wifi", wifiIP, "--token", wifiToken}
+	} else {
+		tunnelArgs = []string{"up"}
+	}
 	tunnelLog := filepath.Join(pctetherDataDir(), "tunnel.log")
 	lf, err := os.OpenFile(tunnelLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -948,7 +1057,7 @@ func (a *trayApp) doStart(manual bool) {
 		a.notify("PCTether", "Could not open the tunnel log file:\n"+err.Error(), NIIF_ERROR)
 		return
 	}
-	cmd := exec.Command(exe, "up")
+	cmd := exec.Command(exe, tunnelArgs...)
 	cmd.Dir = filepath.Dir(exe)
 	cmd.Stdout = lf
 	cmd.Stderr = lf
@@ -1167,6 +1276,16 @@ func probePhoneProxy() error {
 	return socks5Greeting(c)
 }
 
+func probePhoneProxyWifi(ip string) error {
+	addr := net.JoinHostPort(ip, fmt.Sprintf("%d", 1080))
+	c, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		return fmt.Errorf("cannot reach phone at %s: %w", addr, err)
+	}
+	defer c.Close()
+	return nil
+}
+
 func (a *trayApp) cleanupLeftover() {
 	_ = os.Remove(stateFilePath())
 	removePCTetherAdapter()
@@ -1188,4 +1307,73 @@ func (a *trayApp) openLog() {
 		return
 	}
 	_ = exec.Command("notepad.exe", path).Start()
+}
+
+// showWifiConfigDialog shows a simple InputBox-style dialog for entering
+// the phone IP and token. It uses a MessageBox with a pre-filled text that the
+// user edits by showing an input prompt via the Windows scripting host
+// (mshta/VBScript InputBox) so we don't need a full custom dialog.
+// This keeps the code simple while giving the user a proper text field.
+func (a *trayApp) showWifiConfigDialog() {
+	a.mu.Lock()
+	currentIP := a.wifiIP
+	currentToken := a.wifiToken
+	a.mu.Unlock()
+
+	newIP := wifiInputBox("Enter phone Wi-Fi IP (shown in PCTether app on phone):", currentIP)
+	if newIP == "" {
+		// User cancelled or left blank — only skip if they cancelled (empty
+		// means cancelled from our helper). Don't clear a valid existing IP.
+		if currentIP != "" {
+			return
+		}
+	}
+
+	newToken := wifiInputBox("Enter token (shown in PCTether app on phone):", currentToken)
+	if newToken == "" {
+		if currentToken != "" {
+			return
+		}
+	}
+
+	a.mu.Lock()
+	if newIP != "" {
+		a.wifiIP = newIP
+	}
+	if newToken != "" {
+		a.wifiToken = newToken
+	}
+	ip := a.wifiIP
+	a.mu.Unlock()
+	a.saveTraySettings()
+	if ip != "" {
+		a.setStatus("Wi-Fi: phone IP set to " + ip)
+	}
+}
+
+// wifiInputBox shows a VBScript InputBox via cscript.exe — a simple text input
+// that works on all Windows versions without extra dependencies.
+func wifiInputBox(prompt, defaultVal string) string {
+	script := fmt.Sprintf(`Dim r : r = InputBox("%s", "PCTether Wi-Fi Setup", "%s") : WScript.Echo r`,
+		strings.ReplaceAll(prompt, `"`, `'`),
+		strings.ReplaceAll(defaultVal, `"`, `'`),
+	)
+	tmp, err := os.CreateTemp("", "pctether_input_*.vbs")
+	if err != nil {
+		return ""
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(script); err != nil {
+		tmp.Close()
+		return ""
+	}
+	tmp.Close()
+
+	cmd := exec.Command("cscript", "//NoLogo", tmp.Name())
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: false}
+	result, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimRight(string(result), "\r\n"))
 }

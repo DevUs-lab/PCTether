@@ -393,8 +393,13 @@ func runTunnel(ctx context.Context, quiet bool, opts tunnelOptions) (retErr erro
 	log.Println("Press Ctrl+C to stop.")
 
 	// Tell the phone app the PC tunnel is active (shown on the phone screen).
-	if !wifiMode {
-		go runPCLink(runCtx)
+	// USB mode: via adb forward on 127.0.0.1:1082.
+	// Wi-Fi mode: dial phone's Wi-Fi IP on port 1082 directly.
+	if wifiMode {
+		pcLinkTarget := net.JoinHostPort(opts.wifiHost, "1082")
+		go runPCLink(runCtx, pcLinkTarget)
+	} else {
+		go runPCLink(runCtx, pcLinkAddr)
 	}
 
 	// 8. Periodic usage stats.
@@ -807,17 +812,19 @@ func formatBytes(n int64) string {
 	}
 }
 
-// runPCLink keeps a small TCP connection to the phone app (adb forward
-// tcp:1082) alive while the tunnel is up, sending a periodic heartbeat. The
-// phone shows "Phone is connected with PC" while this link is open and clears
-// it when the PC stops or the USB cable is unplugged.
-func runPCLink(ctx context.Context) {
+// runPCLink keeps a small TCP connection to the phone app alive while the
+// tunnel is up, sending a periodic heartbeat. The phone shows "Phone is
+// connected with PC" while this link is open and clears it when the PC stops.
+//
+// In USB mode addr is pcLinkAddr (127.0.0.1:1082, reached via adb forward).
+// In Wi-Fi mode addr is <phone-wifi-ip>:1082, dialled directly over the LAN.
+func runPCLink(ctx context.Context, addr string) {
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		d := net.Dialer{Timeout: 2 * time.Second}
-		c, err := d.DialContext(ctx, "tcp", pcLinkAddr)
+		c, err := d.DialContext(ctx, "tcp", addr)
 		if err != nil {
 			if !sleepCtx(ctx, 2*time.Second) {
 				return
