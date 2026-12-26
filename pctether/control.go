@@ -124,6 +124,12 @@ func (c *controlServer) setDevice(serial string) {
 	_ = c.persist()
 }
 
+func (c *controlServer) setProxy(proxy string) {
+	c.mu.Lock()
+	c.info.Proxy = proxy
+	c.mu.Unlock()
+}
+
 func (c *controlServer) setDNS(dnsAddr string, relay *DNSRelay) {
 	c.mu.Lock()
 	c.info.DNS = dnsAddr

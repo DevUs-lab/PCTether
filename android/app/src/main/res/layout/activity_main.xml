@@ -71,6 +71,74 @@
         android:background="#DDDDDD" />
 
     <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Wi-Fi mode"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="8dp" />
+
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/switchWifi"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Wi-Fi mode (requires token)"
+        android:textSize="16sp"
+        android:layout_marginBottom="8dp" />
+
+    <TextView
+        android:id="@+id/tvWifiWarning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Use only on trusted networks."
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:textColor="#B71C1C"
+        android:layout_marginBottom="8dp" />
+
+    <TextView
+        android:id="@+id/tvWifiDetails"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Wi-Fi mode is OFF"
+        android:textSize="14sp"
+        android:textColor="#444444"
+        android:fontFamily="monospace"
+        android:lineSpacingExtra="2dp"
+        android:layout_marginBottom="8dp" />
+
+    <Button
+        android:id="@+id/btnRegenerateToken"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Regenerate token"
+        android:visibility="gone"
+        android:layout_marginBottom="16dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Battery optimization"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="4dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Set PCTether to Unrestricted so Wi-Fi mode is not interrupted."
+        android:textSize="13sp"
+        android:textColor="#444444"
+        android:layout_marginBottom="8dp" />
+
+    <Button
+        android:id="@+id/btnBattery"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Open battery optimization settings"
+        android:layout_marginBottom="16dp" />
+
+    <TextView
         android:id="@+id/tvVersion"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

@@ -1,9 +1,11 @@
 # PCTether - USB Tether for Windows and Linux
 
 Route your PC's internet through your Android phone's mobile data over a USB
-cable. No root on the phone, no Wi-Fi hotspot, no per-app proxy settings, and
-it keeps working while a VPN is active on the phone because the phone app uses
-ordinary sockets.
+cable, or optionally over Wi-Fi/hotspot with token authentication. USB mode
+needs no root on the phone, no Wi-Fi hotspot, and no per-app proxy settings,
+and it keeps working while a VPN is active on the phone because the phone app
+uses ordinary sockets. Wi-Fi mode is off by default and requires a random
+token shown in the phone app; use it only on trusted networks.
 
 PCTether has two parts:
 
@@ -246,6 +248,87 @@ cp -r pctether-icons/linux/icons/hicolor/* ~/.local/share/icons/hicolor/
 cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
 ```
 
+## Wi-Fi mode (optional)
+
+USB mode is the default and still uses `127.0.0.1` only. Wi-Fi mode lets the
+PC reach the phone over Wi-Fi or a phone hotspot instead of a USB cable. It is
+off by default and resets to off whenever the phone service stops.
+
+> **Warning: use only on trusted networks.** The token is shown on the phone
+> screen and is sent as the SOCKS5 password. Wi-Fi mode requires SOCKS5
+> username/password authentication on every connection and never accepts
+> unauthenticated clients, but SOCKS5 authentication is not encrypted. Do not
+> use it on public, shared or untrusted Wi-Fi.
+
+### Setup
+
+1. Connect the phone to Wi-Fi, or enable the phone's Wi-Fi hotspot.
+2. Open **PCTether** on the phone and tap **Start** so the service is running.
+3. Turn **Wi-Fi mode** ON in the app. The screen shows every Wi-Fi/hotspot
+   IPv4 address with port `1080`, the current random token, and the PC command
+   to copy.
+4. On the PC, run the client as Administrator (Windows) or root (Linux):
+   ```powershell
+   # default port 1080
+   .\pctether.exe up --wifi 192.168.43.1 --token <token>
+
+   # explicit phone IP and port
+   .\pctether.exe up --wifi 192.168.43.1:1080 --token <token>
+   ```
+   On Linux use `sudo pctether up --wifi 192.168.43.1 --token <token>`.
+   Without `--wifi`, `pctether up` is unchanged USB mode.
+5. Stop with `pctether down` (or Ctrl+C). The PC removes its adapter, DNS and
+   routes, including the phone host route. Turning the phone service off also
+   resets **Wi-Fi mode** to OFF and clears the token.
+
+### Token and security
+
+- The token is 20 random characters from Android's `SecureRandom`. Tap
+  **Regenerate token** to replace it; already-open authenticated connections
+  stay open, while new connections must use the new token.
+- Username is always `pctether`; password is the token.
+- Each source IP gets 5 failed login attempts before being blocked for 60
+  seconds. Failed attempts are logged on the phone without the token.
+- The PC logs and its status output never print the token.
+- Keep the phone screen private while Wi-Fi mode is ON, and regenerate the
+  token if it was visible to someone else.
+
+### Phone battery setting
+
+Android battery optimization can stop or delay the service in the background.
+Tap **Open battery optimization settings** in the app and set **PCTether** to
+**Unrestricted** (or **Don't optimize**). Keep the ongoing notification
+visible; it says **Wi-Fi mode is ON** while the mode is enabled.
+
+### Network requirements
+
+- The PC and phone must be on the same reachable Wi-Fi/hotspot network.
+- **AP isolation / client isolation** blocks traffic between clients on many
+  guest Wi-Fi networks and some hotspots. If the PC cannot reach the phone's
+  Wi-Fi IPv4 address, disable **AP isolation** / **Client isolation** in the
+  router or phone hotspot settings, or use another trusted network.
+- The PC adds a `/32` host route for the phone IP via its original default
+  gateway/interface before installing tunnel routes, so the proxy connection
+  itself does not enter the tunnel. This also works when the phone is the PC's
+  default gateway (hotspot mode).
+- If the PC's Wi-Fi link to the phone drops, the client retries for 30 seconds,
+  then removes routes, DNS and the adapter and exits with an error.
+- **Other devices such as phones, smart TVs or tablets are not supported.**
+  Wi-Fi mode is not general internet sharing or a proxy for your LAN; only run
+  the PCTether PC client with the token. Do not configure other devices to use
+  the phone's SOCKS5 listener.
+
+### Wi-Fi mode troubleshooting
+
+| Problem / message | What to do |
+|-------------------|------------|
+| `Wi-Fi mode is OFF` / `connection refused` to `<phone-ip>:1080` | Turn **Wi-Fi mode** ON in the phone app. The listener exists only on the phone's Wi-Fi/hotspot IPv4 addresses while the switch is ON. |
+| `SOCKS5 authentication failed - check --token` | Copy the current token from the phone screen, or tap **Regenerate token** and use the new one. |
+| `no original IPv4 default route found` | Connect the PC to the phone's Wi-Fi/hotspot network first and confirm the PC has an IPv4 default route, then start `pctether up --wifi ...`. |
+| Phone shows no Wi-Fi/hotspot IPv4 address | Connect the phone to Wi-Fi or turn on its hotspot, wait a few seconds, then reopen the Wi-Fi mode details in the app. |
+| `Wi-Fi link to phone was lost for 30 seconds` | The PC could not reach the authenticated proxy for 30 seconds and cleaned up. Restore Wi-Fi/hotspot connectivity and start the client again. |
+| Login blocked for 60 seconds | Wait 60 seconds after 5 failed attempts from that PC IP, then use the current token. |
+
 ## Common problems and fixes
 
 | Problem / message | What to do |
@@ -284,7 +367,9 @@ cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
 ```
 
 - **Phone app** (Kotlin, minSdk 24, no root, no VpnService): a foreground
-  service bound to `127.0.0.1` only.
+  service bound to `127.0.0.1` only in USB mode. Optional Wi-Fi mode adds
+  token-authenticated SOCKS5 listeners on the phone's Wi-Fi/hotspot IPv4
+  addresses; see [Wi-Fi mode](#wi-fi-mode-optional).
   - SOCKS5 server on `127.0.0.1:1080` with no-auth CONNECT for IPv4, IPv6 and
     DOMAIN targets; 5-minute idle timeout; live byte/connection counters.
   - UDP relay on `127.0.0.1:1081`, framed over TCP with a small handshake
@@ -317,7 +402,8 @@ cp pctether-icons/linux/pctether.desktop ~/.local/share/applications/
 | Command | What it does |
 |---------|--------------|
 | `pctether tray` | Windows tray app: click to connect, auto-connect watcher, notifications (default when `pctether.exe` is double-clicked). |
-| `pctether up` | Starts the tunnel and blocks until Ctrl+C, SIGTERM, `down`, or phone unplug. Prints usage stats every 10 seconds. |
+| `pctether up` | Starts the tunnel over USB and blocks until Ctrl+C, SIGTERM, `down`, or phone unplug. Prints usage stats every 10 seconds. |
+| `pctether up --wifi <phone-ip>[:port] --token <token>` | Starts the tunnel over Wi-Fi/hotspot with mandatory authenticated SOCKS5 (`socks5://pctether:<token>@<phone-ip>:<port>`); default port 1080. |
 | `pctether down` | Asks a running tunnel process to stop cleanly and waits for cleanup. |
 | `pctether status` | Shows state, PID, device, adapter, proxy, DNS, upload/download totals, active connections and DNS query/cache-hit counters. |
 | `pctether auto` | Console watcher for the phone. Starts when a device is available and the phone app answers; cleans up and waits when unplugged; retries if the phone app is not started yet. |
@@ -354,6 +440,9 @@ Notes:
 | Phone UDP relay | `127.0.0.1:1081` over TCP (`adb forward tcp:1081`) |
 | Phone PC link | `127.0.0.1:1082` (`adb forward tcp:1082`) |
 | Phone local UDP via VPN | `127.0.0.1:10808` SOCKS5 UDP ASSOCIATE when present, else direct UDP |
+| Phone Wi-Fi mode (optional) | TCP SOCKS5 on each Wi-Fi/hotspot IPv4 `:1080`, RFC 1929 auth (`pctether` / random token), RFC 1928 UDP ASSOCIATE on the same authenticated listener |
+| PC Wi-Fi mode proxy | `socks5://pctether:<token>@<phone-ip>:<port>` (hidden in logs/status) |
+| PC Wi-Fi host route | `<phone-ip>/32` via the original IPv4 default gateway/interface, removed on cleanup |
 
 ## Testing
 
@@ -536,9 +625,13 @@ Install Inno Setup 6, then compile `installer\PCTether.iss` with
 - **IPv4 only on the PC side** (no IPv6 default route is installed, so apps
   fall back to IPv4). The SOCKS5 server supports IPv4/IPv6/DOMAIN CONNECT
   targets.
-- **Loopback only / no auth**: the phone listeners bind `127.0.0.1` and are
-  only reachable through `adb forward`. Do not expose them beyond ADB without
-  adding authentication.
+- **USB loopback only / Wi-Fi mode requires a token**: in USB mode the phone
+  listeners bind `127.0.0.1` and are only reachable through `adb forward`. In
+  optional Wi-Fi mode the SOCKS5 listener binds the phone's Wi-Fi/hotspot IPv4
+  addresses and requires RFC 1929 username/password authentication on every
+  connection. The token is not encrypted by SOCKS5, so use Wi-Fi mode only on
+  trusted networks and never configure other devices (phones, TVs, etc.) to
+  use it.
 - **Bytes are passed through unchanged**: no header, User-Agent or payload
   rewriting.
 - **MTU 1500**: if large pages hang while small ones load, try 1400 by
@@ -583,6 +676,14 @@ Install Inno Setup 6, then compile `installer\PCTether.iss` with
   about 0.8 Mbps): phone alone 0.13 MB/s, baseline tether 0.09 MB/s, PCTether
   0.12 MB/s - within noise and dominated by the phone link. Details are in
   `pctether/bench_results.md`.
+- **Wi-Fi mode (optional)** - offline Go unit tests, `go vet`, Windows/Linux
+  builds and Android debug/release builds cover flag parsing, `socks5://` URL
+  construction with credentials, RFC 1929 handshake success/failure, token
+  redaction, and the Android auth/listener code. Full live Wi-Fi/hotspot tests
+  (refused port while OFF, wrong/correct token, host route, full tunnel with
+  phone VPN on/off, USB/Wi-Fi switching cleanup and 30-second Wi-Fi drop
+  cleanup) require a phone on a Wi-Fi/hotspot network and are listed under
+  [Phase 8 in plan.md](plan.md).
 
 ## Project layout
 
@@ -594,7 +695,8 @@ pctether/           Go PC client (Windows + Linux)
   main.go           CLI, tunnel lifecycle, PC-link heartbeat, stats
   control.go        loopback control API for status/down
   dnsrelay.go       UDP -> DNS-over-TCP-through-SOCKS5 relay + cache
-  proxy_udp.go      PCTether proxy: SOCKS5 TCP + UDP-over-TCP relay
+  proxy_udp.go      PCTether proxy: SOCKS5 TCP + UDP-over-TCP relay (USB)
+  wifi_test.go      Wi-Fi flag, proxy URL and SOCKS5 auth handshake tests
   adbmanager.go     device detection and adb forwards (1080/1081/1082)
   tray_windows.go   Windows tray app, manager loop, settings, notifications
   tray_ui_windows.go progress window for connecting feedback

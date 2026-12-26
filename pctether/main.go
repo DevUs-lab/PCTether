@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +38,9 @@ const (
 	statsInterval = 10 * time.Second
 	// Time to wait for the phone SOCKS5 server after adb forward.
 	proxyWait = 5 * time.Second
-	clientVer = "v0.1.2"
+	// Wi-Fi mode: retry a dropped phone link for this long, then clean up.
+	wifiRetryTimeout = 30 * time.Second
+	clientVer        = "v0.1.2"
 
 	developerName    = "Umair Saeed"
 	developerWebsite = "https://devuspk.netlify.app/"
@@ -45,6 +51,8 @@ const (
 var (
 	errPhoneDisconnected = errors.New("phone disconnected")
 	errConnectionLost    = errors.New("tunnel connection lost")
+	errWiFiLinkLost      = errors.New("Wi-Fi link to phone was lost for 30 seconds - routes, DNS and adapter were cleaned up")
+	errAuthFailed        = errors.New("SOCKS5 authentication failed")
 )
 
 func main() {
@@ -87,10 +95,12 @@ func main() {
 }
 
 func usage(w *os.File) {
-	fmt.Fprintf(w, `pctether %s - PCTether USB tether client
+	fmt.Fprintf(w, `pctether %s - USB / optional Wi-Fi tether client
 
 Usage:
   pctether up       Start the tunnel (needs phone connected + PCTether running)
+  pctether up --wifi <phone-ip>[:port] --token <token>
+                    Start the tunnel over Wi-Fi instead of USB
   pctether down     Stop a running tunnel cleanly
   pctether status   Show tunnel status and usage counters
   pctether auto     Watch for phone plug/unplug and start/stop automatically
@@ -112,21 +122,90 @@ GitHub:    %s
 
 // ---- 'up' command ----
 
+type tunnelOptions struct {
+	wifiHost  string
+	wifiPort  string
+	wifiToken string
+}
+
+func (o tunnelOptions) wifi() bool { return o.wifiHost != "" }
+
+// wifiProxyURL builds the authenticated SOCKS5 URL used as the tun2socks
+// proxy in Wi-Fi mode: socks5://pctether:<token>@<phone-ip>:<port>.
+// Never log its return value because it contains the token.
+func wifiProxyURL(proxyAddr, token string) string {
+	u := &url.URL{
+		Scheme: "socks5",
+		Host:   proxyAddr,
+		User:   url.UserPassword("pctether", token),
+	}
+	return u.String()
+}
+
+func parseUpOptions(args []string) (tunnelOptions, error) {
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	wifi := fs.String("wifi", "", "")
+	token := fs.String("token", "", "")
+	if err := fs.Parse(args); err != nil {
+		return tunnelOptions{}, fmt.Errorf("invalid up arguments: usage: pctether up [--wifi <phone-ip>[:port] --token <token>]")
+	}
+	if fs.NArg() != 0 {
+		return tunnelOptions{}, fmt.Errorf("unexpected argument: usage: pctether up [--wifi <phone-ip>[:port] --token <token>]")
+	}
+	if *wifi == "" {
+		if *token != "" {
+			return tunnelOptions{}, fmt.Errorf("--token requires --wifi")
+		}
+		return tunnelOptions{}, nil
+	}
+
+	wifiArg := strings.TrimSpace(*wifi)
+	host, port := wifiArg, "1080"
+	if strings.Contains(wifiArg, ":") {
+		h, p, err := net.SplitHostPort(wifiArg)
+		if err != nil {
+			return tunnelOptions{}, fmt.Errorf("invalid --wifi address %q (expected <phone-ip>[:port])", wifiArg)
+		}
+		host, port = h, p
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil {
+		return tunnelOptions{}, fmt.Errorf("invalid --wifi phone IPv4 address %q", host)
+	}
+	host = ip.To4().String()
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return tunnelOptions{}, fmt.Errorf("invalid --wifi port %q", port)
+	}
+	if *token == "" {
+		return tunnelOptions{}, fmt.Errorf("--token is required when --wifi is used")
+	}
+	if len(*token) > 255 {
+		return tunnelOptions{}, fmt.Errorf("--token is too long (max 255 bytes)")
+	}
+	return tunnelOptions{wifiHost: host, wifiPort: port, wifiToken: *token}, nil
+}
+
 func cmdUp() error {
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	opts, err := parseUpOptions(os.Args[2:])
+	if err != nil {
+		return err
+	}
 	if err := ensureNotRunning(); err != nil {
 		return err
 	}
-	return runTunnel(ctx, false)
+	return runTunnel(ctx, false, opts)
 }
 
 // runTunnel brings up the whole tunnel and blocks until ctx is cancelled,
 // the control server receives 'down', or the phone is unplugged.
 // All cleanup is handled by deferred calls, including on error/panic.
-func runTunnel(ctx context.Context, quiet bool) (retErr error) {
+func runTunnel(ctx context.Context, quiet bool, opts tunnelOptions) (retErr error) {
 	if err := ensureNotRunning(); err != nil {
 		return err
 	}
@@ -147,13 +226,31 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 		log.Println("Starting tunnel...")
 	}
 
-	// 1. Wait for the phone over ADB.
-	adb := &ADBManager{}
-	if err := adb.WaitForDevice(runCtx); err != nil {
-		return err
+	wifiMode := opts.wifi()
+	proxyAddr := socksAddr
+	displayProxy := socksAddr
+	engineProxyURL := proxyURL
+	if wifiMode {
+		proxyAddr = net.JoinHostPort(opts.wifiHost, opts.wifiPort)
+		engineProxyURL = wifiProxyURL(proxyAddr, opts.wifiToken)
+		displayProxy = proxyAddr + " (Wi-Fi, auth)"
 	}
-	ctl.setDevice(adb.DeviceSerial())
-	log.Printf("Device: %s", adb.DeviceSerial())
+
+	// 1. Wait for the phone over ADB (USB mode), or use the Wi-Fi address.
+	adb := &ADBManager{}
+	if wifiMode {
+		ctl.setDevice("wifi:" + opts.wifiHost)
+		ctl.setProxy(displayProxy)
+		if !quiet {
+			log.Printf("Wi-Fi phone: %s", proxyAddr)
+		}
+	} else {
+		if err := adb.WaitForDevice(runCtx); err != nil {
+			return err
+		}
+		ctl.setDevice(adb.DeviceSerial())
+		log.Printf("Device: %s", adb.DeviceSerial())
+	}
 
 	// 2. Create/validate the TUN/virtual adapter.
 	adp := NewAdapter()
@@ -164,7 +261,7 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	// 3. Start tun2socks. engine.Start() exits on fatal startup errors;
 	// at this point no routes, DNS or adb forward have been touched yet.
 	key := &engine.Key{
-		Proxy:    proxyURL,
+		Proxy:    engineProxyURL,
 		Device:   tunDevice(adp),
 		MTU:      adapterMTU,
 		LogLevel: "warning",
@@ -210,25 +307,42 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 
 	statistic.DefaultManager.ResetStatistic()
 
-	// 4. adb forward tcp:1080 tcp:1080.
-	if err := adb.Forward(); err != nil {
-		return fmt.Errorf("adb forward: %w", err)
+	// 4. USB: adb forward tcp:1080 tcp:1080. Wi-Fi: nothing to forward.
+	if !wifiMode {
+		if err := adb.Forward(); err != nil {
+			return fmt.Errorf("adb forward: %w", err)
+		}
+		forwardSet = true
+		log.Printf("adb forward %s - OK", forwardSpec)
 	}
-	forwardSet = true
-	log.Printf("adb forward %s - OK", forwardSpec)
 
 	// 5. Make sure the phone-side SOCKS5 listener is actually reachable.
 	// A TCP connect alone is not enough: adb forward accepts connections
 	// locally and only then fails to reach the phone. Complete a SOCKS5
-	// no-auth greeting so `up` fails cleanly when the app is not started.
-	if err := waitForProxy(runCtx, socksAddr, proxyWait); err != nil {
-		return fmt.Errorf("phone SOCKS5 proxy unreachable at %s - start PCTether on the phone: %w",
-			socksAddr, err)
+	// greeting (and RFC1929 auth in Wi-Fi mode) so `up` fails cleanly when
+	// the app is not started or the token is wrong.
+	if wifiMode {
+		if err := waitForWiFiProxy(runCtx, proxyAddr, "pctether", opts.wifiToken, proxyWait); err != nil {
+			return fmt.Errorf("phone Wi-Fi SOCKS5 proxy unreachable at %s - enable Wi-Fi mode on the phone: %w",
+				proxyAddr, err)
+		}
+	} else {
+		if err := waitForProxy(runCtx, socksAddr, proxyWait); err != nil {
+			return fmt.Errorf("phone SOCKS5 proxy unreachable at %s - start PCTether on the phone: %w",
+				socksAddr, err)
+		}
 	}
 
 	// 6. IP / routes.
 	if err := adp.ConfigureIP(adapterIP, adapterCIDR, adapterMTU); err != nil {
 		return fmt.Errorf("configure IP: %w", err)
+	}
+	if wifiMode {
+		// CRITICAL: keep phone traffic out of the TUN by routing the phone IP
+		// via the original default gateway/interface before catch-all routes.
+		if err := adp.AddHostRoute(opts.wifiHost); err != nil {
+			return fmt.Errorf("add phone host route: %w", err)
+		}
 	}
 	if err := adp.AddRoutes(); err != nil {
 		return fmt.Errorf("add routes: %w", err)
@@ -240,7 +354,12 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	var lastDNSerr error
 	var dnsAddr string
 	for _, addr := range []string{dnsListen, dnsFallback} {
-		relay := NewDNSRelay(addr, socksAddr)
+		var relay *DNSRelay
+		if wifiMode {
+			relay = NewDNSRelayAuth(addr, proxyAddr, "pctether", opts.wifiToken)
+		} else {
+			relay = NewDNSRelay(addr, socksAddr)
+		}
 		if err := relay.Start(); err != nil {
 			lastDNSerr = err
 			log.Printf("DNS relay on %s failed: %v", addr, err)
@@ -263,12 +382,20 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	ctl.setDNS(dnsAddr, dns)
 	ctl.setStatus("running")
 
-	log.Printf("Tunnel UP - adapter %s (%s/%s)  proxy %s  dns %s -> %s over TCP/SOCKS5  udp relay tcp:1081",
-		adapterName, adapterIP, adapterCIDR, socksAddr, dnsAddr, upstreamDNS)
+	if wifiMode {
+		log.Printf("Tunnel UP - adapter %s (%s/%s)  proxy %s (SOCKS5 auth)  dns %s -> %s over TCP/SOCKS5  udp via SOCKS5 ASSOCIATE",
+			adapterName, adapterIP, adapterCIDR, proxyAddr, dnsAddr, upstreamDNS)
+		log.Printf("Wi-Fi mode: phone %s via original gateway  (token hidden)", opts.wifiHost)
+	} else {
+		log.Printf("Tunnel UP - adapter %s (%s/%s)  proxy %s  dns %s -> %s over TCP/SOCKS5  udp relay tcp:1081",
+			adapterName, adapterIP, adapterCIDR, proxyAddr, dnsAddr, upstreamDNS)
+	}
 	log.Println("Press Ctrl+C to stop.")
 
 	// Tell the phone app the PC tunnel is active (shown on the phone screen).
-	go runPCLink(runCtx)
+	if !wifiMode {
+		go runPCLink(runCtx)
+	}
 
 	// 8. Periodic usage stats.
 	go func() {
@@ -292,9 +419,39 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	// connections are refused or fail.
 	phoneGone := make(chan struct{})
 	connLost := make(chan struct{})
+	wifiLost := make(chan struct{})
 	go func() {
 		t := time.NewTicker(pollInterval)
 		defer t.Stop()
+		if wifiMode {
+			var failingSince time.Time
+			for {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-t.C:
+					perr := probeWiFiTunnel(proxyAddr, "pctether", opts.wifiToken)
+					if perr == nil {
+						if !failingSince.IsZero() {
+							log.Println("Wi-Fi link restored")
+							failingSince = time.Time{}
+						}
+						continue
+					}
+					if failingSince.IsZero() {
+						failingSince = time.Now()
+						log.Printf("Wi-Fi link check failed (%v) - retrying for %s", perr, wifiRetryTimeout)
+						continue
+					}
+					if time.Since(failingSince) >= wifiRetryTimeout {
+						log.Printf("Wi-Fi link to phone lost for %s - cleaning up and exiting", wifiRetryTimeout)
+						close(wifiLost)
+						cancel()
+						return
+					}
+				}
+			}
+		}
 		missed := 0
 		hardUnhealthy := 0
 		softUnhealthy := 0
@@ -387,6 +544,9 @@ func runTunnel(ctx context.Context, quiet bool) (retErr error) {
 	case <-connLost:
 		log.Println("Connection lost - tunnel stopped")
 		return errConnectionLost
+	case <-wifiLost:
+		log.Println("Wi-Fi link lost - tunnel stopped")
+		return errWiFiLinkLost
 	default:
 	}
 
@@ -407,6 +567,21 @@ func probeTunnelHealth() error {
 	_ = c.Close()
 	if err != nil {
 		return fmt.Errorf("SOCKS5 proxy at %s: %w", socksAddr, err)
+	}
+	return nil
+}
+
+// probeWiFiTunnel verifies that the phone's authenticated SOCKS5 listener is
+// still reachable over Wi-Fi (greeting + RFC1929 username/password).
+func probeWiFiTunnel(addr, user, pass string) error {
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		return fmt.Errorf("SOCKS5 proxy at %s: %w", addr, err)
+	}
+	err = socks5AuthHandshake(c, user, pass)
+	_ = c.Close()
+	if err != nil {
+		return fmt.Errorf("SOCKS5 proxy at %s: %w", addr, err)
 	}
 	return nil
 }
@@ -442,7 +617,7 @@ func cmdAuto() {
 		}
 
 		log.Println("Phone detected - starting tunnel")
-		err := runTunnel(ctx, true)
+		err := runTunnel(ctx, true, tunnelOptions{})
 		if ctx.Err() != nil {
 			return
 		}
@@ -530,6 +705,76 @@ func waitForProxy(ctx context.Context, addr string, timeout time.Duration) error
 			return ctx.Err()
 		}
 	}
+}
+
+func waitForWiFiProxy(ctx context.Context, addr, user, pass string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		d := net.Dialer{Timeout: 500 * time.Millisecond}
+		c, err := d.DialContext(ctx, "tcp", addr)
+		if err == nil {
+			lastErr = socks5AuthHandshake(c, user, pass)
+			_ = c.Close()
+			if lastErr == nil {
+				return nil
+			}
+			if errors.Is(lastErr, errAuthFailed) {
+				return fmt.Errorf("%w - check --token", errAuthFailed)
+			}
+		} else {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			return lastErr
+		}
+		if !sleepCtx(ctx, 200*time.Millisecond) {
+			return ctx.Err()
+		}
+	}
+}
+
+// socks5AuthHandshake performs SOCKS5 method negotiation requiring
+// username/password (RFC 1929). The password is never included in errors.
+func socks5AuthHandshake(c net.Conn, user, pass string) error {
+	if len(user) > 255 || len(pass) > 255 {
+		return fmt.Errorf("credentials too long")
+	}
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := c.Write([]byte{5, 1, 2}); err != nil {
+		return fmt.Errorf("socks5 greeting write: %w", err)
+	}
+	buf := make([]byte, 2)
+	if _, err := io.ReadFull(c, buf); err != nil {
+		return fmt.Errorf("socks5 greeting read: %w", err)
+	}
+	if buf[0] != 5 {
+		return fmt.Errorf("unexpected socks5 greeting reply %v", buf)
+	}
+	if buf[1] == 0xFF {
+		return fmt.Errorf("socks5 server rejected username/password method")
+	}
+	if buf[1] != 2 {
+		return fmt.Errorf("unexpected socks5 auth method %d", buf[1])
+	}
+	msg := make([]byte, 0, 3+len(user)+len(pass))
+	msg = append(msg, 1, byte(len(user)))
+	msg = append(msg, user...)
+	msg = append(msg, byte(len(pass)))
+	msg = append(msg, pass...)
+	if _, err := c.Write(msg); err != nil {
+		return fmt.Errorf("socks5 auth write: %w", err)
+	}
+	if _, err := io.ReadFull(c, buf); err != nil {
+		return fmt.Errorf("socks5 auth read: %w", err)
+	}
+	if buf[0] != 1 {
+		return fmt.Errorf("unexpected socks5 auth reply %v", buf)
+	}
+	if buf[1] != 0 {
+		return errAuthFailed
+	}
+	return nil
 }
 
 // socks5Greeting performs the no-auth method negotiation to confirm the

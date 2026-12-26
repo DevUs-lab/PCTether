@@ -12,6 +12,11 @@ type Adapter interface {
 	// ConfigureIP assigns the static IPv4 address and MTU.
 	ConfigureIP(ip, cidr string, mtu int) error
 
+	// AddHostRoute installs a /32 host route for the phone IP via the
+	// original default gateway/interface, before AddRoutes adds the
+	// catch-all routes. Used by Wi-Fi mode.
+	AddHostRoute(ip string) error
+
 	// AddRoutes installs the split-default routes so all traffic
 	// goes through the adapter without deleting the existing default route.
 	// 0.0.0.0/1 and 128.0.0.0/1 together cover the full address space

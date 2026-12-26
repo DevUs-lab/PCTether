@@ -3,9 +3,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"unsafe"
 
@@ -26,6 +29,10 @@ type LinuxTunAdapter struct {
 	resolveCtlOK   bool   // true if resolvectl was used for DNS
 	resolvConfOrig []byte // original /etc/resolv.conf if we edited it
 	cleaned        bool
+
+	hostRouteIP    string
+	hostRouteDev   string
+	hostRouteAdded bool
 }
 
 func NewAdapter() Adapter { return &LinuxTunAdapter{} }
@@ -61,6 +68,96 @@ func (a *LinuxTunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
 		return err
 	}
 	return nil
+}
+
+// AddHostRoute adds a /32 route to the phone through the original default
+// gateway/interface before the catch-all split routes are installed.
+func contextWithTimeout() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), systemCmdTimeout)
+}
+
+func (a *LinuxTunAdapter) AddHostRoute(ip string) error {
+	// Prefer the route the kernel would actually use for the phone (handles
+	// connected/on-link hotspot subnets, VPNs and specific routes). Fall
+	// back to the lowest-metric default route if route lookup is unavailable.
+	gateway, dev := routeGet(ip)
+	if dev == "" || dev == "lo" || dev == a.name {
+		gateway, dev = originalDefaultRoute()
+	}
+	if dev == "" || dev == "lo" || dev == a.name {
+		return fmt.Errorf("no original default route/interface found to reach phone %s", ip)
+	}
+	var args []string
+	if gateway != "" && gateway != ip && gateway != "0.0.0.0" {
+		args = []string{"route", "add", ip + "/32", "via", gateway, "dev", dev}
+	} else {
+		// Hotspot case: the default gateway is the phone itself, so use an
+		// explicit on-link host route on the same interface.
+		args = []string{"route", "add", ip + "/32", "dev", dev, "scope", "link"}
+	}
+	if err := run("ip", args...); err != nil {
+		// A pre-existing host route already keeps phone traffic out of the TUN.
+		if isFileExists(err) {
+			return nil
+		}
+		return err
+	}
+	a.hostRouteIP = ip
+	a.hostRouteDev = dev
+	a.hostRouteAdded = true
+	return nil
+}
+
+func originalDefaultRoute() (gateway, dev string) {
+	ctx, cancel := contextWithTimeout()
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ip", "-4", "route", "show", "default").Output()
+	if err != nil {
+		return "", ""
+	}
+	var bestGW, bestDev string
+	bestMetric := -1
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != "default" {
+			continue
+		}
+		var gw, d string
+		metric := 0
+		for i := 0; i < len(fields)-1; i++ {
+			switch fields[i] {
+			case "via":
+				gw = fields[i+1]
+			case "dev":
+				d = fields[i+1]
+			case "metric":
+				metric, _ = strconv.Atoi(fields[i+1])
+			}
+		}
+		if d != "" && (bestDev == "" || metric < bestMetric) {
+			bestGW, bestDev, bestMetric = gw, d, metric
+		}
+	}
+	return bestGW, bestDev
+}
+
+func routeGet(ip string) (gateway, dev string) {
+	ctx, cancel := contextWithTimeout()
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ip", "-4", "route", "get", ip).Output()
+	if err != nil {
+		return "", ""
+	}
+	fields := strings.Fields(string(out))
+	for i := 0; i < len(fields)-1; i++ {
+		switch fields[i] {
+		case "via":
+			gateway = fields[i+1]
+		case "dev":
+			dev = fields[i+1]
+		}
+	}
+	return gateway, dev
 }
 
 func (a *LinuxTunAdapter) AddRoutes() error {
@@ -128,6 +225,10 @@ func (a *LinuxTunAdapter) Cleanup() {
 	}
 	_ = run("ip", "route", "del", "0.0.0.0/1", "dev", a.name)
 	_ = run("ip", "route", "del", "128.0.0.0/1", "dev", a.name)
+	if a.hostRouteAdded && a.hostRouteIP != "" {
+		_ = run("ip", "route", "del", a.hostRouteIP+"/32", "dev", a.hostRouteDev)
+		a.hostRouteAdded = false
+	}
 	_ = run("ip", "link", "del", a.name)
 }
 

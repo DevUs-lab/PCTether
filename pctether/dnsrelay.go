@@ -28,6 +28,7 @@ const (
 type DNSRelay struct {
 	listenAddr string
 	proxyAddr  string
+	proxyAuth  *proxy.Auth
 
 	mu         sync.RWMutex
 	cache      map[string]cacheEntry
@@ -54,6 +55,14 @@ func NewDNSRelay(listenAddr, proxyAddr string) *DNSRelay {
 		proxyAddr:  proxyAddr,
 		cache:      make(map[string]cacheEntry),
 	}
+}
+
+// NewDNSRelayAuth creates a DNS relay that authenticates to SOCKS5 with the
+// given username/password (used by Wi-Fi mode).
+func NewDNSRelayAuth(listenAddr, proxyAddr, user, pass string) *DNSRelay {
+	r := NewDNSRelay(listenAddr, proxyAddr)
+	r.proxyAuth = &proxy.Auth{User: user, Password: pass}
+	return r
 }
 
 // Start begins listening; returns when the listener is ready.
@@ -155,7 +164,7 @@ func (r *DNSRelay) sendServFail(query []byte, client *net.UDPAddr) {
 // forwardTCP sends the DNS query over TCP through the SOCKS5 proxy.
 // DNS-over-TCP framing: 2-byte big-endian length prefix before the message.
 func (r *DNSRelay) forwardTCP(query []byte) ([]byte, error) {
-	dialer, err := proxy.SOCKS5("tcp", r.proxyAddr, nil, proxy.Direct)
+	dialer, err := proxy.SOCKS5("tcp", r.proxyAddr, r.proxyAuth, proxy.Direct)
 	if err != nil {
 		return nil, fmt.Errorf("create socks5 dialer: %w", err)
 	}

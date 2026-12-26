@@ -26,6 +26,11 @@ type WintunAdapter struct {
 	name    string
 	idx     string
 	cleaned bool
+
+	hostRouteIP      string
+	hostRouteIface   string
+	hostRouteNextHop string
+	hostRouteAdded   bool
 }
 
 func NewAdapter() Adapter { return &WintunAdapter{} }
@@ -136,6 +141,61 @@ func (a *WintunAdapter) ConfigureIP(ip, cidr string, mtu int) error {
 	return nil
 }
 
+// AddHostRoute adds a /32 route to the phone through the original default
+// gateway and interface. This must run before AddRoutes so the tunnel's
+// catch-all routes never capture traffic to the phone itself.
+func (a *WintunAdapter) AddHostRoute(ip string) error {
+	ourIdx, err := getInterfaceIndex(a.name)
+	if err != nil {
+		return err
+	}
+	// Find-NetRoute uses the same route lookup as the TCP/IP stack, so it
+	// picks the real interface/next hop for the phone (LAN, Wi-Fi hotspot,
+	// on-link subnet or VPN) instead of guessing from default routes. Fall
+	// back to the lowest-metric default route if no specific match is found.
+	script := fmt.Sprintf(`$ip = '%s'
+$ours = [int]%s
+$route = Find-NetRoute -RemoteIPAddress $ip -ErrorAction SilentlyContinue |
+  Where-Object { $_.PSObject.Properties['NextHop'] -ne $null -and [int]$_.InterfaceIndex -ne $ours } |
+  Select-Object -First 1
+if ($null -eq $route) {
+  $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+    Where-Object { [int]$_.ifIndex -ne $ours } |
+    ForEach-Object {
+      $im = (Get-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).InterfaceMetric
+      if ($null -eq $im) { $im = 0 }
+      [pscustomobject]@{ InterfaceIndex = [int]$_.ifIndex; NextHop = $_.NextHop; Score = [int]$_.RouteMetric + [int]$im }
+    } |
+    Sort-Object Score | Select-Object -First 1
+}
+if ($null -ne $route) { "$($route.InterfaceIndex)|$($route.NextHop)" }`, ip, ourIdx)
+	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	if err != nil {
+		return fmt.Errorf("find original route for %s: %w", ip, err)
+	}
+	fields := strings.Split(strings.TrimSpace(string(out)), "|")
+	if len(fields) != 2 || fields[0] == "" || fields[1] == "" {
+		return fmt.Errorf("no original IPv4 route found to reach phone %s", ip)
+	}
+	idx := fields[0]
+	gateway := fields[1]
+	nextHop := gateway
+	// On-link routes (including the hotspot case where the default gateway
+	// is the phone itself) are installed with next hop 0.0.0.0.
+	if gateway == "0.0.0.0" || gateway == ip {
+		nextHop = "0.0.0.0"
+	}
+	cmd := fmt.Sprintf("New-NetRoute -DestinationPrefix '%s/32' -InterfaceIndex %s -NextHop '%s' -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null", ip, idx, nextHop)
+	if err := runPS(cmd); err != nil {
+		return fmt.Errorf("add host route to %s via %s if %s: %w", ip, nextHop, idx, err)
+	}
+	a.hostRouteIP = ip
+	a.hostRouteIface = idx
+	a.hostRouteNextHop = nextHop
+	a.hostRouteAdded = true
+	return nil
+}
+
 // AddRoutes installs the default route 0.0.0.0/0 via 10.1.19.1 on this
 // adapter with a low metric, leaving the original default route intact.
 func (a *WintunAdapter) AddRoutes() error {
@@ -197,6 +257,10 @@ func (a *WintunAdapter) Cleanup() {
 		return
 	}
 	a.cleaned = true
+	// Reset the adapter's DNS first, then remove the catch-all routes before
+	// the phone's host route so phone traffic is never captured by the TUN.
+	_ = run("netsh", "interface", "ipv4", "set", "dns",
+		"name="+a.name, "source=dhcp")
 	if a.idx != "" {
 		for _, r := range [][2]string{
 			{"0.0.0.0", "0.0.0.0"},
@@ -206,8 +270,16 @@ func (a *WintunAdapter) Cleanup() {
 			_ = run("route", "delete", r[0], "mask", r[1], gatewayIP, "if", a.idx)
 		}
 	}
-	_ = run("netsh", "interface", "ipv4", "set", "dns",
-		"name="+a.name, "source=dhcp")
+	if a.hostRouteAdded && a.hostRouteIP != "" {
+		nextHop := a.hostRouteNextHop
+		if nextHop == "" {
+			nextHop = "0.0.0.0"
+		}
+		cmd := fmt.Sprintf("Remove-NetRoute -DestinationPrefix '%s/32' -InterfaceIndex %s -NextHop '%s' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null", a.hostRouteIP, a.hostRouteIface, nextHop)
+		_ = runPS(cmd)
+		_ = run("route", "delete", a.hostRouteIP, "mask", "255.255.255.255", "if", a.hostRouteIface)
+		a.hostRouteAdded = false
+	}
 }
 
 func waitInterface(name string, timeout time.Duration) (*net.Interface, error) {

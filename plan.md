@@ -2,7 +2,8 @@
 
 ## Decisions (do not change)
 - Original Android app and PC client; no code or files from other tethering apps.
-- USB only. No Bluetooth, no Wi-Fi hotspot, no tablet mode in this version.
+- USB by default; optional Phase 8 Wi-Fi mode uses token-authenticated SOCKS5 on trusted networks only.
+  No Bluetooth, no tablet mode in this version.
 - ONE phone app serves both PC operating systems. The phone never needs to know the PC OS.
 - ONE PC client codebase in Go (cross-compiled to Windows and Linux). Only the adapter/route/DNS/tray part differs per OS.
 - Do NOT write a TCP/IP stack or a kernel driver. Use proven parts:
@@ -27,11 +28,15 @@ Product features: USB tethering, no root, works through the phone VPN,
 auto-connect when the phone is plugged in, usage monitoring, tray app on
 Windows, no per-app proxy settings.
 
-Out of scope for now: Bluetooth, Wi-Fi Direct hotspot, tablet mode.
+Out of scope for now: Bluetooth, tablet mode, using the phone proxy from other
+devices (phones/TVs/etc.), and public/untrusted Wi-Fi.
 
 ## Rules
 1. A change is finished only when its tests pass.
-2. Never expose the proxy beyond 127.0.0.1 on the phone.
+2. Never expose the proxy unauthenticated on the phone. USB mode binds
+   127.0.0.1 only; Wi-Fi mode binds Wi-Fi/hotspot IPv4 addresses only while
+   the switch is ON and requires RFC 1929 username/password auth on every
+   connection, with a trusted-network warning.
 3. The PC client must ALWAYS undo its changes (routes, DNS, adapter) on exit, on Ctrl+C, and on crash.
 4. If something is unknown, say so and ask. Do not guess.
 5. Never read, change or rewrite user data inside the tunnel (no HTTP header or User-Agent rewriting). Pass bytes through unchanged.
@@ -85,6 +90,48 @@ Out of scope for now: Bluetooth, Wi-Fi Direct hotspot, tablet mode.
 - Sign the APK with the project release key. Build Windows amd64 and Linux amd64/arm64.
 - Package the Windows installer, portable zip, Linux tarballs, install.sh, APK and SHA256SUMS.txt.
 - Write README with test commands and troubleshooting.
+
+## Phase 8: Wi-Fi mode (optional)
+- Android:
+  - **Wi-Fi mode** switch is OFF by default and resets to OFF when the service stops.
+  - OFF behaves exactly like the existing USB app: SOCKS5 on `127.0.0.1:1080` only.
+  - ON also listens on the phone's Wi-Fi/hotspot IPv4 address(es) with mandatory
+    SOCKS5 username/password auth (RFC 1929), never unauthenticated clients;
+    authenticated clients may use CONNECT and RFC 1928 UDP ASSOCIATE.
+  - Generate a secure random token (at least 16 chars; implementation uses 20);
+    show token, phone IPv4 address(es) and port on screen with a **Regenerate token** button.
+  - Limit failed logins: 5 failures from an IP block that IP for 60 seconds; log
+    failed attempts; never write the token to logs.
+  - Keep the foreground service and persistent notification stating Wi-Fi mode is ON;
+    show an in-app warning `Use only on trusted networks.`
+  - Provide an in-app button to open battery optimization settings with a note to
+    set PCTether to **Unrestricted**.
+- PC (Go):
+  - Keep USB as the default; add `pctether up --wifi <phone-ip>[:port] --token <token>`.
+  - Use `socks5://pctether:<token>@<phone-ip>:<port>` as the tun2socks proxy.
+  - **CRITICAL:** before adding catch-all tunnel routes, add a host route for
+    `<phone-ip>` via the original default gateway/interface (Windows and Linux),
+    even when the PC default gateway is the phone itself; remove it on exit.
+  - Detect a dropped Wi-Fi link: retry for 30 seconds, then clean up all routes,
+    DNS and the adapter and exit with a clear message. Never log the token.
+  - Switching USB <-> Wi-Fi must leave no leftover routes, DNS or adapter.
+- README: document setup, token, trusted-network warning, battery setting,
+  AP isolation/client isolation, and that other devices (phones/TVs) are not supported.
+
+### Done when (live tests; mark untested until a Wi-Fi/hotspot phone is available)
+1. Wi-Fi OFF: PC connection to `<phone-ip>:1080` is refused.
+2. Wi-Fi ON, no token or wrong token: rejected (SOCKS5 auth failure / curl auth error).
+3. Correct token: `curl --socks5-hostname pctether:<token>@<phone-ip>:1080 https://ifconfig.me`
+   shows the phone/VPN exit IP.
+4. Full tunnel: `nslookup example.com`, browser HTTPS with no proxy, WhatsApp Desktop,
+   and Windows taskbar shows "Internet".
+5. Route check: route to `<phone-ip>` uses the original gateway, not the TUN
+   (`route print` on Windows, `ip route get <phone-ip>` on Linux).
+6. Repeat tests 3 and 4 with the phone VPN ON and OFF, on both phone hotspot and
+   router Wi-Fi.
+7. Stop client: routes, DNS and adapter exactly restored; USB -> Wi-Fi -> USB
+   leaves no leftovers.
+8. Turn PC Wi-Fi off while running: cleanup completes within about 30 seconds.
 
 ## Final checklist (Windows and Linux, with phone VPN off and on)
 | Test | Expected |
