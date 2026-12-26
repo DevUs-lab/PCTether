@@ -89,6 +89,7 @@ class Socks5Service : LifecycleService() {
 
     private val wifiLock = Any()
     private val wifiTcpServers = HashMap<String, ServerSocket>()
+    private val wifiPcLinkServers = HashMap<String, ServerSocket>()
     private val wifiClients: MutableSet<Socket> =
         Collections.synchronizedSet(HashSet())
     private var wifiRefreshJob: Job? = null
@@ -320,6 +321,7 @@ class Socks5Service : LifecycleService() {
         val ips = wifiIPv4Addresses()
         synchronized(wifiLock) {
             if (!isRunning || !wifiMode) return
+            // ── SOCKS5 servers ──
             val staleTcp = wifiTcpServers.keys.filter { it !in ips }
             for (ip in staleTcp) {
                 silentClose(wifiTcpServers.remove(ip))
@@ -336,6 +338,46 @@ class Socks5Service : LifecycleService() {
                     } catch (e: Exception) {
                         Log.e(TAG, "Wi-Fi TCP listener $ip:$PORT failed: ${e.message}")
                     }
+                }
+            }
+            // ── PC-link servers ──
+            val stalePcLink = wifiPcLinkServers.keys.filter { it !in ips }
+            for (ip in stalePcLink) {
+                silentClose(wifiPcLinkServers.remove(ip))
+            }
+            for (ip in ips) {
+                if (!wifiPcLinkServers.containsKey(ip)) {
+                    try {
+                        val ss = ServerSocket()
+                        ss.reuseAddress = true
+                        ss.bind(InetSocketAddress(InetAddress.getByName(ip), PC_LINK_PORT))
+                        wifiPcLinkServers[ip] = ss
+                        Log.i(TAG, "Wi-Fi PC-link listening on $ip:$PC_LINK_PORT")
+                        startWifiPcLinkAccept(ss)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Wi-Fi PC-link listener $ip:$PC_LINK_PORT failed: ${e.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startWifiPcLinkAccept(ss: ServerSocket) {
+        lifecycleScope.launch(ioDispatcher) {
+            try {
+                while (isActive && isRunning && wifiMode && !ss.isClosed) {
+                    val client = ss.accept()
+                    if (!isActive || !isRunning || !wifiMode || ss.isClosed) {
+                        silentClose(client)
+                        break
+                    }
+                    synchronized(pcLinkClients) { pcLinkClients.add(client) }
+                    setPcConnected(true)
+                    launch { handlePcLink(client) }
+                }
+            } catch (e: Exception) {
+                if (isRunning && wifiMode && !ss.isClosed) {
+                    Log.e(TAG, "Wi-Fi PC-link accept error: ${e.message}")
                 }
             }
         }
@@ -377,11 +419,15 @@ class Socks5Service : LifecycleService() {
         wifiRefreshJob?.cancel()
         wifiRefreshJob = null
         val tcp: List<ServerSocket>
+        val pcLink: List<ServerSocket>
         synchronized(wifiLock) {
             tcp = wifiTcpServers.values.toList()
             wifiTcpServers.clear()
+            pcLink = wifiPcLinkServers.values.toList()
+            wifiPcLinkServers.clear()
         }
         for (ss in tcp) silentClose(ss)
+        for (ss in pcLink) silentClose(ss)
         val clients = synchronized(wifiClients) { wifiClients.toList() }
         for (c in clients) silentClose(c)
         synchronized(wifiClients) { wifiClients.clear() }
