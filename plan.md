@@ -47,7 +47,7 @@ devices (phones/TVs/etc.), and public/untrusted Wi-Fi.
 - A foreground service with a notification runs:
   - SOCKS5 server on 127.0.0.1:1080 (no-auth, CONNECT, IPv4/IPv6/DOMAIN, 5-minute idle timeout).
   - UDP relay on 127.0.0.1:1081, framed over TCP. Tries the phone's local SOCKS5 UDP inbound on 127.0.0.1:10808 when an active VPN exposes one, otherwise direct UDP.
-  - PC link on 127.0.0.1:1082: PC sends a heartbeat every 5 seconds; the phone shows "Phone is connected with PC" and updates its notification. A 20-second timeout clears it.
+  - PC link on `127.0.0.1:1082`: PC sends a heartbeat every 5 seconds; the phone shows "Phone is connected with PC" over USB or "Phone is connected with PC via Wi-Fi" for an authenticated Wi-Fi link, and updates its notification. A 20-second timeout clears it. In Wi-Fi mode, the PC also authenticates the link with the current token on port 1082.
 - Permissions: INTERNET, FOREGROUND_SERVICE (plus notifications on Android 13+). No root, no VpnService.
 - Done when: SOCKS5 TCP, UDP DNS through the relay, and the phone PC indicator all work over USB.
 
@@ -98,11 +98,14 @@ devices (phones/TVs/etc.), and public/untrusted Wi-Fi.
   - ON also listens on the phone's Wi-Fi/hotspot IPv4 address(es) with mandatory
     SOCKS5 username/password auth (RFC 1929), never unauthenticated clients;
     authenticated clients may use CONNECT and RFC 1928 UDP ASSOCIATE.
-  - Generate a secure random token (at least 16 chars; implementation uses 20);
-    show token, phone IPv4 address(es) and port on screen with a **Regenerate token** button.
+  - Generate a secure random 4-digit numeric token (PIN) with `SecureRandom`
+    (leading zeros preserved); show the 4-digit token, phone IPv4 address(es)
+    and port on screen with a **Regenerate token** button.
   - Limit failed logins: 5 failures from an IP block that IP for 60 seconds; log
-    failed attempts; never write the token to logs.
-  - Keep the foreground service and persistent notification stating Wi-Fi mode is ON;
+    failed attempts; never write the token to logs. Because a 4-digit PIN is low
+    entropy, require the trusted-network warning and use only trusted networks.
+  - Keep the foreground service and persistent notification stating Wi-Fi mode is ON
+    (or "Phone is connected with PC via Wi-Fi" while a Wi-Fi PC link is active);
     show an in-app warning `Use only on trusted networks.`
   - Provide an in-app button to open battery optimization settings with a note to
     set PCTether to **Unrestricted**.
@@ -132,6 +135,25 @@ devices (phones/TVs/etc.), and public/untrusted Wi-Fi.
 7. Stop client: routes, DNS and adapter exactly restored; USB -> Wi-Fi -> USB
    leaves no leftovers.
 8. Turn PC Wi-Fi off while running: cleanup completes within about 30 seconds.
+9. Token is a 4-digit PIN; phone shows "Phone is connected with PC via Wi-Fi" while
+   the Wi-Fi PC link is active and "Phone is connected with PC" over USB.
+
+### v0.1.3 live verification status (2026-12-27, Windows 10 + Android, phone hotspot, phone VPN off)
+- PASS: 4-digit numeric PIN generated/displayed; leading-zero formatting preserved.
+- PASS: no-auth and wrong-PIN rejected on Wi-Fi SOCKS5 (1080) and PC-link (1082);
+  correct PIN authenticated SOCKS5 CONNECT and returned HTTP 200.
+- PASS: full tunnel DNS, HTTP, HTTPS, NCSI (`Microsoft Connect Test`) and external IP;
+  phone `/32` route used the original Wi-Fi adapter, not the TUN.
+- PASS: phone badge showed `Phone is connected with PC via Wi-Fi` in Wi-Fi mode and
+  `Phone is connected with PC` in USB mode.
+- PASS: Wi-Fi mode OFF refused LAN ports 1080/1082 immediately; PC retried for 30s
+  and cleaned up routes, DNS and adapter in ~36s; phone badge cleared.
+- PASS: clean stop/restart removed adapter/routes/adb forward and restored USB tunnel;
+  USB <-> Wi-Fi switching left no leftovers.
+- NOT RUN live: Linux Wi-Fi tunnel, phone VPN ON with Wi-Fi mode, router Wi-Fi with
+  AP/client isolation, and GUI browser/WhatsApp (HTTP/HTTPS covered with curl).
+- Phase 4 item 8 was tested by turning Wi-Fi mode OFF on the phone (proxy/link loss)
+  rather than disabling the PC's Wi-Fi adapter; cleanup messaging/path is identical.
 
 ## Final checklist (Windows and Linux, with phone VPN off and on)
 | Test | Expected |
@@ -143,6 +165,6 @@ devices (phones/TVs/etc.), and public/untrusted Wi-Fi.
 | `curl --noproxy "*" -I http://example.com` | HTTP 200 |
 | Local endpoint of a TCP probe | 10.1.19.2 |
 | UDP DNS `8.8.8.8:53` | answer returned |
-| Phone screen during tunnel | "Phone is connected with PC" |
+| Phone screen during tunnel | "Phone is connected with PC" (USB) or "Phone is connected with PC via Wi-Fi" (Wi-Fi mode) |
 | Stop client | routes/DNS/adapter restored, phone indicator clears |
 | Unplug cable while running | client cleans up, no stuck routes |

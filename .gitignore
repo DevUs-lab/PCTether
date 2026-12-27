@@ -39,3 +39,6 @@ android/app/*.jks
 release/*.zip
 release/*.exe
 release/*.tar.gz
+
+# Local backup of build outputs
+pctether/*.exe~

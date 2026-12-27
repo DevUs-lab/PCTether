@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="screen_bg">#0B1220</color>
+    <color name="card_bg">#111A2E</color>
+    <color name="card_stroke">#22304A</color>
+    <color name="text_primary">#F1F5F9</color>
+    <color name="text_secondary">#CBD5E1</color>
+    <color name="text_muted">#94A3B8</color>
+    <color name="primary">#60A5FA</color>
+    <color name="link">#93C5FD</color>
+    <color name="button_start">#2563EB</color>
+    <color name="button_stop">#DC2626</color>
+    <color name="status_running">#86EFAC</color>
+
+    <color name="badge_off_bg">#1E293B</color>
+    <color name="badge_off_text">#CBD5E1</color>
+    <color name="badge_usb_bg">#123524</color>
+    <color name="badge_usb_text">#86EFAC</color>
+    <color name="badge_wifi_bg">#1E3A5F</color>
+    <color name="badge_wifi_text">#93C5FD</color>
+
+    <color name="warning_bg">#3B2F13</color>
+    <color name="warning_stroke">#784F0F</color>
+    <color name="warning_text">#FCD34D</color>
+
+    <color name="panel_bg">#0F172A</color>
+    <color name="token_bg">#172554</color>
+    <color name="token_stroke">#1E40AF</color>
+    <color name="token_text">#BFDBFE</color>
+</resources>

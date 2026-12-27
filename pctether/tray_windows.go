@@ -1329,7 +1329,7 @@ func (a *trayApp) showWifiConfigDialog() {
 		}
 	}
 
-	newToken := wifiInputBox("Enter token (shown in PCTether app on phone):", currentToken)
+	newToken := wifiInputBox("Enter 4-digit token (shown in PCTether app on phone):", currentToken)
 	if newToken == "" {
 		if currentToken != "" {
 			return

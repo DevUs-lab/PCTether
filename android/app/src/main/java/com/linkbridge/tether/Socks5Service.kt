@@ -42,7 +42,8 @@ class Socks5Service : LifecycleService() {
         const val PORT = 1080
         const val UDP_RELAY_PORT = 1081
         // PC app keeps a heartbeat connection here while its tunnel is up so
-        // the phone screen can show "Phone is connected with PC".
+        // the phone screen can show "Phone is connected with PC" (USB) or
+        // "Phone is connected with PC via Wi-Fi" (Wi-Fi mode).
         const val PC_LINK_PORT = 1082
         // Many Android VPN apps (Xray/v2ray based) expose a local SOCKS5
         // inbound. When present, UDP is relayed through it because some VPN
@@ -56,9 +57,8 @@ class Socks5Service : LifecycleService() {
         private const val WIFI_USERNAME = "pctether"
         private const val MAX_LOGIN_FAILURES = 5
         private const val LOGIN_BLOCK_MS = 60_000L
-        private const val TOKEN_LENGTH = 12
-        private const val TOKEN_ALPHABET =
-            "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        private const val TOKEN_LENGTH = 4
+        private const val TOKEN_ALPHABET = "0123456789"
 
         const val ACTION_GET_STATS = "com.linkbridge.tether.GET_STATS"
     }
@@ -75,6 +75,9 @@ class Socks5Service : LifecycleService() {
         private set
 
     @Volatile var pcConnected = false
+        private set
+
+    @Volatile var pcWifiConnected = false
         private set
 
     @Volatile var wifiMode = false
@@ -115,6 +118,8 @@ class Socks5Service : LifecycleService() {
     private var pcLinkServerSocket: ServerSocket? = null
     private var pcLinkJob: Job? = null
     private val pcLinkClients: MutableSet<Socket> =
+        Collections.synchronizedSet(HashSet())
+    private val pcLinkWifiClients: MutableSet<Socket> =
         Collections.synchronizedSet(HashSet())
 
     // ── Lifecycle ──────────────────────────────────────────────────────────
@@ -208,9 +213,7 @@ class Socks5Service : LifecycleService() {
                 Log.i(TAG, "PC link listening on 127.0.0.1:$PC_LINK_PORT")
                 while (isActive) {
                     val client = ss.accept()
-                    synchronized(pcLinkClients) { pcLinkClients.add(client) }
-                    setPcConnected(true)
-                    launch { handlePcLink(client) }
+                    launch { handlePcLink(client, requireAuth = false) }
                 }
             } catch (e: Exception) {
                 if (isRunning) {
@@ -371,9 +374,7 @@ class Socks5Service : LifecycleService() {
                         silentClose(client)
                         break
                     }
-                    synchronized(pcLinkClients) { pcLinkClients.add(client) }
-                    setPcConnected(true)
-                    launch { handlePcLink(client) }
+                    launch { handlePcLink(client, requireAuth = true) }
                 }
             } catch (e: Exception) {
                 if (isRunning && wifiMode && !ss.isClosed) {
@@ -431,6 +432,8 @@ class Socks5Service : LifecycleService() {
         val clients = synchronized(wifiClients) { wifiClients.toList() }
         for (c in clients) silentClose(c)
         synchronized(wifiClients) { wifiClients.clear() }
+        val wifiPcClients = synchronized(pcLinkWifiClients) { pcLinkWifiClients.toList() }
+        for (c in wifiPcClients) silentClose(c)
     }
 
     private fun updateNotification() {
@@ -443,14 +446,24 @@ class Socks5Service : LifecycleService() {
     }
 
     // Keeps the "connected to PC" indicator in sync with the PC heartbeat
-    // connection (adb forward tcp:1082).
-    private suspend fun handlePcLink(client: Socket) = withContext(ioDispatcher) {
+    // connection (adb forward tcp:1082, or token-authenticated over Wi-Fi).
+    private suspend fun handlePcLink(client: Socket, requireAuth: Boolean) = withContext(ioDispatcher) {
+        var added = false
         try {
             client.tcpNoDelay = true
             // The PC sends a heartbeat every 5 seconds. If none arrives for
-            // 20 seconds the cable/PC is gone, so drop the stale link.
-            client.soTimeout = 20_000
+            // 20 seconds the cable/PC is gone, so drop the stale link. A new
+            // Wi-Fi link must authenticate within 5 seconds.
+            client.soTimeout = if (requireAuth) 5_000 else 20_000
             val inp = client.getInputStream()
+            if (requireAuth && !verifyWifiPcLinkAuth(inp, client)) return@withContext
+            synchronized(pcLinkClients) {
+                pcLinkClients.add(client)
+                if (requireAuth) pcLinkWifiClients.add(client)
+                added = true
+            }
+            syncPcLinkState()
+            client.soTimeout = 20_000
             val buf = ByteArray(64)
             while (isActive && isRunning) {
                 try {
@@ -463,22 +476,73 @@ class Socks5Service : LifecycleService() {
         } catch (e: Exception) {
             Log.i(TAG, "PC link closed: ${e.message}")
         } finally {
-            val empty = synchronized(pcLinkClients) {
-                pcLinkClients.remove(client)
-                pcLinkClients.isEmpty()
+            synchronized(pcLinkClients) {
+                if (added) {
+                    pcLinkClients.remove(client)
+                    pcLinkWifiClients.remove(client)
+                }
             }
             silentClose(client)
-            if (empty) setPcConnected(false)
+            syncPcLinkState()
         }
     }
 
+    private fun verifyWifiPcLinkAuth(inp: InputStream, client: Socket): Boolean {
+        val ip = client.inetAddress?.hostAddress ?: "unknown"
+        if (isLoginBlocked(ip)) {
+            Log.w(TAG, "Rejected blocked Wi-Fi PC-link from $ip")
+            return false
+        }
+        val line = try {
+            readPcLinkAuthLine(inp, 512)
+        } catch (_: Exception) {
+            null
+        }
+        val prefix = "AUTH "
+        val token = wifiToken
+        val ok = line != null && token.isNotEmpty() && line.startsWith(prefix) &&
+            MessageDigest.isEqual(
+                line.substring(prefix.length).toByteArray(Charsets.UTF_8),
+                token.toByteArray(Charsets.UTF_8)
+            )
+        if (!ok) {
+            recordLoginFailure(ip)
+            Log.w(TAG, "Wi-Fi PC-link auth failed from $ip")
+            return false
+        }
+        recordLoginSuccess(ip)
+        return true
+    }
+
+    private fun readPcLinkAuthLine(inp: InputStream, maxLength: Int): String? {
+        val line = StringBuilder()
+        while (line.length <= maxLength) {
+            val b = inp.read()
+            if (b < 0) return null
+            if (b == '\n'.code) return line.toString()
+            if (b == '\r'.code) continue
+            if (b < 0x20 || b == 0x7f) return null
+            line.append(b.toChar())
+        }
+        return null
+    }
+
     @Synchronized
-    private fun setPcConnected(connected: Boolean) {
-        val any = synchronized(pcLinkClients) { pcLinkClients.isNotEmpty() }
-        val effective = connected && any
-        if (pcConnected == effective) return
-        pcConnected = effective
-        Log.i(TAG, "PC link ${if (effective) "connected" else "disconnected"}")
+    private fun syncPcLinkState() {
+        val any: Boolean
+        val wifi: Boolean
+        synchronized(pcLinkClients) {
+            any = pcLinkClients.isNotEmpty()
+            wifi = pcLinkWifiClients.isNotEmpty()
+        }
+        if (pcConnected == any && pcWifiConnected == wifi) return
+        pcConnected = any
+        pcWifiConnected = wifi
+        Log.i(TAG, when {
+            !any -> "PC link disconnected"
+            wifi -> "PC link connected (Wi-Fi)"
+            else -> "PC link connected (USB)"
+        })
         if (isRunning) {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(NOTIF_ID, buildNotification(notificationText()))
@@ -499,8 +563,12 @@ class Socks5Service : LifecycleService() {
         activeUdpClients.clear()
         val pcClients = synchronized(pcLinkClients) { pcLinkClients.toList() }
         for (c in pcClients) silentClose(c)
-        synchronized(pcLinkClients) { pcLinkClients.clear() }
+        synchronized(pcLinkClients) {
+            pcLinkClients.clear()
+            pcLinkWifiClients.clear()
+        }
         pcConnected = false
+        pcWifiConnected = false
         acceptJob?.cancel()
         udpAcceptJob?.cancel()
         pcLinkJob?.cancel()
@@ -1270,6 +1338,9 @@ class Socks5Service : LifecycleService() {
     }
 
     private fun notificationText(): String {
+        if (pcWifiConnected) {
+            return "Phone is connected with PC via Wi-Fi"
+        }
         if (wifiMode) {
             return if (pcConnected) {
                 "Wi-Fi mode is ON - Connected to PC"
@@ -1303,6 +1374,7 @@ class Socks5Service : LifecycleService() {
             putExtra("received", bytesReceived.get())
             putExtra("connections", activeConnections.get())
             putExtra("pc_connected", pcConnected)
+            putExtra("pc_wifi", pcWifiConnected)
             putExtra("wifi_mode", wifiMode)
         })
     }

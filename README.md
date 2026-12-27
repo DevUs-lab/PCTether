@@ -29,9 +29,9 @@ computer.
 
 ### Windows in 4 steps
 
-1. **Phone:** install `PCTether-v0.1.2-android.apk`, open **PCTether**, allow
+1. **Phone:** install `PCTether-v0.1.3-android.apk`, open **PCTether**, allow
    notifications, and tap **Start**.
-2. **PC:** run `PCTetherSetup-v0.1.2.exe` and click **Next** / **Install** /
+2. **PC:** run `PCTetherSetup-v0.1.3.exe` and click **Next** / **Install** /
    **Finish**.
 3. **Cable:** connect the phone with a USB data cable. On the phone, turn on
    **Developer options -> USB debugging** and tap **Allow** when asked.
@@ -54,6 +54,32 @@ Start the phone app first, connect the USB cable, and enable USB debugging.
 
 If the PC says the phone is not connected, see
 [Common problems and fixes](#common-problems-and-fixes).
+
+## What's new in v0.1.3
+
+- **Optional Wi-Fi mode** - off by default. On the phone, turn **Wi-Fi mode**
+  ON to show the phone's Wi-Fi/hotspot IPv4 address(es), port `1080`, and a
+  random 4-digit token (for example `4827`). On the PC run
+  `pctether up --wifi <phone-ip> --token <token>`, or configure the phone IP
+  and token from the Windows tray app. Use only on trusted networks.
+- **Authenticated by default** - every Wi-Fi SOCKS5 connection requires
+  `pctether` + the current token (RFC 1929), including UDP ASSOCIATE. Failed
+  logins are rate-limited per source IP. The Wi-Fi PC-link heartbeat on port
+  `1082` also requires the token; the token is never written to logs or
+  `pctether status`. A 4-digit PIN has low entropy (10,000 possible values), so
+  use Wi-Fi mode only on trusted networks.
+- **Safe routing and cleanup** - the PC keeps the phone IP on the original
+  gateway/interface with a `/32` host route, routes DNS through the
+  authenticated SOCKS5 listener, and cleans up routes, DNS and the adapter
+  after 30 seconds without the phone link. Wi-Fi mode always resets to OFF
+  and clears the token when the phone service stops.
+- **Windows tray support** - right-click the tray icon for **Wi-Fi mode**,
+  **Set Phone IP & Token...**, and persistent settings; connect over Wi-Fi
+  without a USB cable.
+- **Phone UI** - Wi-Fi switch, current 4-digit token, **Regenerate token**,
+  local addresses, trusted-network warning, a battery-optimization shortcut,
+  and a **`Phone is connected with PC via Wi-Fi`** indicator while the PC is
+  linked over Wi-Fi.
 
 ## What's new in v0.1.2
 
@@ -92,9 +118,9 @@ Get everything from the **Releases page**:
 
 | Device | Download this file |
 |--------|--------------------|
-| Windows PC (64-bit) - recommended | `PCTetherSetup-v0.1.2.exe` |
-| Windows PC (64-bit) - portable | `PCTether-v0.1.2-windows-x64.zip` |
-| Android phone | `PCTether-v0.1.2-android.apk` |
+| Windows PC (64-bit) - recommended | `PCTetherSetup-v0.1.3.exe` |
+| Windows PC (64-bit) - portable | `PCTether-v0.1.3-windows-x64.zip` |
+| Android phone | `PCTether-v0.1.3-android.apk` |
 | Linux PC (x86_64) | `pctether-linux-amd64.tar.gz` |
 | Linux PC (aarch64) | `pctether-linux-arm64.tar.gz` |
 | Linux one-line installer | `install.sh` |
@@ -102,7 +128,7 @@ Get everything from the **Releases page**:
 
 **Verify downloads (optional):** on Linux run
 `sha256sum -c --ignore-missing SHA256SUMS.txt`. On Windows PowerShell run
-`Get-FileHash .\PCTetherSetup-v0.1.2.exe -Algorithm SHA256` and compare the
+`Get-FileHash .\PCTetherSetup-v0.1.3.exe -Algorithm SHA256` and compare the
 result with `SHA256SUMS.txt`. The Android APK is signed with certificate
 SHA-256 fingerprint
 `85:4D:BA:4F:29:C9:E6:0D:67:EB:F1:55:6C:F4:EE:A3:AF:E9:18:95:45:9B:A4:7C:98:E2:36:AB:D4:9C:FA:05`.
@@ -116,16 +142,17 @@ SHA-256 fingerprint
    **Allow USB debugging?** prompt on the phone. The list must say `device`.
 4. Install the APK over USB:
    ```powershell
-   adb install -r PCTether-v0.1.2-android.apk
+   adb install -r PCTether-v0.1.3-android.apk
    ```
-   Or copy `PCTether-v0.1.2-android.apk` to the phone and tap it (allow
+   Or copy `PCTether-v0.1.3-android.apk` to the phone and tap it (allow
    "Install unknown apps"), or use the optional APK copy installed with the
    Windows installer.
 5. Open **PCTether**, allow notifications when asked, and tap **Start**.
    The screen shows `Status: running`.
 6. When the PC tunnel is running, the phone screen shows
-   **`Phone is connected with PC`** in green. It returns to
-   `Not connected to PC` when the PC disconnects or the cable is unplugged.
+   **`Phone is connected with PC`** (USB) or
+   **`Phone is connected with PC via Wi-Fi`** (Wi-Fi mode) in green. It returns
+   to `Not connected to PC` when the PC disconnects or the cable is unplugged.
 
 Leave the phone's VPN exactly as it is. PCTether works through the active VPN
 and never changes or disconnects it. The phone app is started and stopped
@@ -138,14 +165,14 @@ manually on the phone; the PC app does not automate the phone UI.
 
 ### Option A - one-click installer (recommended)
 
-1. Download `PCTetherSetup-v0.1.2.exe` and run it.
+1. Download `PCTetherSetup-v0.1.3.exe` and run it.
 2. Click **Next** / **Install** / **Finish**. Administrator approval is
    requested when the installer starts.
 3. The installer places PCTether in `Program Files\PCTether` and bundles:
    - `pctether.exe` and `wintun.dll`
    - `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`
    - `Start-PCTether.ps1`, `Stop-PCTether.ps1`, `README-WINDOWS.txt`
-   - optional copy of `PCTether-v0.1.2-android.apk`
+   - optional copy of `PCTether-v0.1.3-android.apk`
 4. Choose the optional tasks during setup:
    - create a Desktop shortcut (default on)
    - start PCTether automatically when you sign in (optional)
@@ -172,7 +199,7 @@ stops the tunnel and restores the previous connection before quitting.
 
 ### Option B - portable zip or command line
 
-`PCTether-v0.1.2-windows-x64.zip` contains `pctether.exe`, `wintun.dll`,
+`PCTether-v0.1.3-windows-x64.zip` contains `pctether.exe`, `wintun.dll`,
 `adb.exe`, the two `AdbWin*.dll` files, `README-WINDOWS.txt`,
 `Start-PCTether.ps1` and `Stop-PCTether.ps1`. Keep the files together in one
 folder.
@@ -254,19 +281,20 @@ USB mode is the default and still uses `127.0.0.1` only. Wi-Fi mode lets the
 PC reach the phone over Wi-Fi or a phone hotspot instead of a USB cable. It is
 off by default and resets to off whenever the phone service stops.
 
-> **Warning: use only on trusted networks.** The token is shown on the phone
-> screen and is sent as the SOCKS5 password. Wi-Fi mode requires SOCKS5
+> **Warning: use only on trusted networks.** The 4-digit token is shown on the
+> phone screen and is sent as the SOCKS5 password. Wi-Fi mode requires SOCKS5
 > username/password authentication on every connection and never accepts
-> unauthenticated clients, but SOCKS5 authentication is not encrypted. Do not
-> use it on public, shared or untrusted Wi-Fi.
+> unauthenticated clients, but SOCKS5 authentication is not encrypted and a
+> 4-digit PIN has low entropy (10,000 possible values). Do not use it on public,
+> shared or untrusted Wi-Fi.
 
 ### Setup
 
 1. Connect the phone to Wi-Fi, or enable the phone's Wi-Fi hotspot.
 2. Open **PCTether** on the phone and tap **Start** so the service is running.
 3. Turn **Wi-Fi mode** ON in the app. The screen shows every Wi-Fi/hotspot
-   IPv4 address with port `1080`, the current random token, and the PC command
-   to copy.
+   IPv4 address with port `1080`, the current random 4-digit token, and the PC
+   command to copy.
 4. On the PC, run the client as Administrator (Windows) or root (Linux):
    ```powershell
    # default port 1080
@@ -283,12 +311,15 @@ off by default and resets to off whenever the phone service stops.
 
 ### Token and security
 
-- The token is 20 random characters from Android's `SecureRandom`. Tap
-  **Regenerate token** to replace it; already-open authenticated connections
-  stay open, while new connections must use the new token.
+- The token is a random 4-digit PIN generated with Android's `SecureRandom`
+  (leading zeros are preserved). Tap **Regenerate token** to replace it;
+  already-open authenticated connections stay open, while new connections must
+  use the new token. This also applies to the Wi-Fi PC-link heartbeat on port
+  `1082`.
 - Username is always `pctether`; password is the token.
 - Each source IP gets 5 failed login attempts before being blocked for 60
-  seconds. Failed attempts are logged on the phone without the token.
+  seconds. Failed attempts are logged on the phone without the token. Because a
+  4-digit PIN is short, use Wi-Fi mode only on trusted networks.
 - The PC logs and its status output never print the token.
 - Keep the phone screen private while Wi-Fi mode is ON, and regenerate the
   token if it was visible to someone else.
@@ -379,9 +410,12 @@ visible; it says **Wi-Fi mode is ON** while the mode is enabled.
     uses a direct `DatagramSocket`. This keeps UDP working through the phone's
     VPN where supported.
   - PC link on `127.0.0.1:1082`: the PC sends a heartbeat every 5 seconds; the
-    phone marks itself connected and shows `Phone is connected with PC` (and
-    updates its notification). A 20-second timeout clears the indicator if the
-    PC stops or the cable is unplugged.
+    phone marks itself connected and shows `Phone is connected with PC` over
+    USB, or `Phone is connected with PC via Wi-Fi` when the authenticated Wi-Fi
+    link is active (and updates its notification). A 20-second timeout clears
+    the indicator if the PC stops or the cable/network link is lost. In Wi-Fi
+    mode the PC sends the current token before heartbeats and the listener
+    rejects unauthenticated clients.
   - Never starts itself from the PC; the user taps **Start** / **Stop** on the
     phone.
 - **PC client** (`pctether`, Go): one codebase for Windows and Linux. An
@@ -440,7 +474,7 @@ Notes:
 | Phone UDP relay | `127.0.0.1:1081` over TCP (`adb forward tcp:1081`) |
 | Phone PC link | `127.0.0.1:1082` (`adb forward tcp:1082`) |
 | Phone local UDP via VPN | `127.0.0.1:10808` SOCKS5 UDP ASSOCIATE when present, else direct UDP |
-| Phone Wi-Fi mode (optional) | TCP SOCKS5 on each Wi-Fi/hotspot IPv4 `:1080`, RFC 1929 auth (`pctether` / random token), RFC 1928 UDP ASSOCIATE on the same authenticated listener |
+| Phone Wi-Fi mode (optional) | TCP SOCKS5 on each Wi-Fi/hotspot IPv4 `:1080`, RFC 1929 auth (`pctether` / random 4-digit PIN), RFC 1928 UDP ASSOCIATE on the same authenticated listener; token-authenticated PC-link heartbeat on each Wi-Fi/hotspot IPv4 `:1082`; phone shows `Phone is connected with PC via Wi-Fi` |
 | PC Wi-Fi mode proxy | `socks5://pctether:<token>@<phone-ip>:<port>` (hidden in logs/status) |
 | PC Wi-Fi host route | `<phone-ip>/32` via the original IPv4 default gateway/interface, removed on cleanup |
 
@@ -539,7 +573,8 @@ Tray app test:
 1. Run `pctether.exe tray` (or use the shortcut).
 2. Left-click the tray icon; watch the progress window appear near the tray.
 3. Connect: a `Connected - internet tunnel is up.` notification appears and
-   the phone screen shows `Phone is connected with PC`.
+   the phone screen shows `Phone is connected with PC` (or
+   `Phone is connected with PC via Wi-Fi` in Wi-Fi mode).
 4. Left-click again: the tunnel stops, the phone returns to
    `Not connected to PC`, and the disconnect notification appears.
 5. Turn Auto-connect on, unplug/replug USB (or start with the phone connected),
@@ -602,7 +637,7 @@ from `pctether-icons/windows/pctether.ico`); Linux builds ignore it.
 ### Windows installer
 
 Install Inno Setup 6, then compile `installer\PCTether.iss` with
-`ISCC.exe`. The output is `release\PCTetherSetup-v0.1.2.exe`.
+`ISCC.exe`. The output is `release\PCTetherSetup-v0.1.3.exe`.
 
 ## Requirements
 
@@ -628,10 +663,10 @@ Install Inno Setup 6, then compile `installer\PCTether.iss` with
 - **USB loopback only / Wi-Fi mode requires a token**: in USB mode the phone
   listeners bind `127.0.0.1` and are only reachable through `adb forward`. In
   optional Wi-Fi mode the SOCKS5 listener binds the phone's Wi-Fi/hotspot IPv4
-  addresses and requires RFC 1929 username/password authentication on every
-  connection. The token is not encrypted by SOCKS5, so use Wi-Fi mode only on
-  trusted networks and never configure other devices (phones, TVs, etc.) to
-  use it.
+  addresses and requires RFC 1929 username/password authentication using a
+  4-digit PIN on every connection. A 4-digit PIN has low entropy and is not
+  encrypted by SOCKS5, so use Wi-Fi mode only on trusted networks and never
+  configure other devices (phones, TVs, etc.) to use it.
 - **Bytes are passed through unchanged**: no header, User-Agent or payload
   rewriting.
 - **MTU 1500**: if large pages hang while small ones load, try 1400 by
@@ -679,11 +714,23 @@ Install Inno Setup 6, then compile `installer\PCTether.iss` with
 - **Wi-Fi mode (optional)** - offline Go unit tests, `go vet`, Windows/Linux
   builds and Android debug/release builds cover flag parsing, `socks5://` URL
   construction with credentials, RFC 1929 handshake success/failure, token
-  redaction, and the Android auth/listener code. Full live Wi-Fi/hotspot tests
-  (refused port while OFF, wrong/correct token, host route, full tunnel with
-  phone VPN on/off, USB/Wi-Fi switching cleanup and 30-second Wi-Fi drop
-  cleanup) require a phone on a Wi-Fi/hotspot network and are listed under
-  [Phase 8 in plan.md](plan.md).
+  redaction, and the Android auth/listener code. **Live v0.1.3 verification
+  (Windows 10 PC + Android phone over the phone's hotspot, phone VPN off,
+  2026-12-27):** the phone generated and displayed a 4-digit PIN with leading
+  zeros supported; the UI showed `Phone is connected with PC via Wi-Fi` during
+  Wi-Fi mode and `Phone is connected with PC` over USB; with Wi-Fi mode ON,
+  no-auth and wrong-PIN clients were rejected on both the Wi-Fi SOCKS5 port
+  (1080) and PC-link port (1082); the correct PIN authenticated, completed a
+  SOCKS5 CONNECT with HTTP 200, and carried full-tunnel DNS, HTTP, HTTPS,
+  the Windows connectivity probe (`Microsoft Connect Test`) and external IP;
+  the phone `/32` route stayed on the original Wi-Fi adapter, not the tunnel;
+  turning Wi-Fi mode OFF refused the LAN ports immediately, cleared the phone
+  badge, and the PC retried for 30 seconds then cleaned up routes, DNS and
+  adapter in ~36 seconds; clean stop and restart restored the adapter, routes,
+  DNS and adb forward, and USB/Wi-Fi switching left no leftovers. Still not
+  exercised live here: Linux Wi-Fi mode, phone VPN ON during Wi-Fi mode,
+  router Wi-Fi with AP/client isolation, and GUI browser/WhatsApp apps (HTTP/
+  HTTPS were tested with curl). See [Phase 8 in plan.md](plan.md).
 
 ## Project layout
 
@@ -704,7 +751,7 @@ pctether/           Go PC client (Windows + Linux)
   test_phase3_linux.sh
   test_phase4_windows.ps1
   bench_phase6.ps1  / bench_results.md
-installer/          Inno Setup script for PCTetherSetup-v0.1.2.exe
+installer/          Inno Setup script for PCTetherSetup-v0.1.3.exe
 release/            install.sh, Windows/Linux packages and checksums
 ```
 
@@ -713,7 +760,7 @@ See `pctether/README.md` for implementation details and PC-client testing.
 ## Help and contact
 
 - **PC:** `pctether help`, `pctether version`, or right-click the Windows tray
-  icon and choose **Help / About PCTether v0.1.2**.
+  icon and choose **Help / About PCTether v0.1.3**.
 - **Phone:** open **PCTether**; the version, quick steps and links are shown
   on the main screen.
 - **Developer:** Umair Saeed

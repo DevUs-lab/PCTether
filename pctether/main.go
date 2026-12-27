@@ -40,7 +40,7 @@ const (
 	proxyWait = 5 * time.Second
 	// Wi-Fi mode: retry a dropped phone link for this long, then clean up.
 	wifiRetryTimeout = 30 * time.Second
-	clientVer        = "v0.1.2"
+	clientVer        = "v0.1.3"
 
 	developerName    = "Umair Saeed"
 	developerWebsite = "https://devuspk.netlify.app/"
@@ -397,9 +397,9 @@ func runTunnel(ctx context.Context, quiet bool, opts tunnelOptions) (retErr erro
 	// Wi-Fi mode: dial phone's Wi-Fi IP on port 1082 directly.
 	if wifiMode {
 		pcLinkTarget := net.JoinHostPort(opts.wifiHost, "1082")
-		go runPCLink(runCtx, pcLinkTarget)
+		go runPCLink(runCtx, pcLinkTarget, opts.wifiToken)
 	} else {
-		go runPCLink(runCtx, pcLinkAddr)
+		go runPCLink(runCtx, pcLinkAddr, "")
 	}
 
 	// 8. Periodic usage stats.
@@ -817,8 +817,9 @@ func formatBytes(n int64) string {
 // connected with PC" while this link is open and clears it when the PC stops.
 //
 // In USB mode addr is pcLinkAddr (127.0.0.1:1082, reached via adb forward).
-// In Wi-Fi mode addr is <phone-wifi-ip>:1082, dialled directly over the LAN.
-func runPCLink(ctx context.Context, addr string) {
+// In Wi-Fi mode addr is <phone-wifi-ip>:1082, dialled directly over the LAN,
+// and token authenticates the link before heartbeats. The token is never logged.
+func runPCLink(ctx context.Context, addr string, token string) {
 	for {
 		if ctx.Err() != nil {
 			return
@@ -832,11 +833,15 @@ func runPCLink(ctx context.Context, addr string) {
 			continue
 		}
 		log.Println("PC link connected to phone")
+		first := []byte("P\n")
+		if token != "" {
+			first = []byte("AUTH " + token + "\nP\n")
+		}
 		writeErr := make(chan error, 1)
 		hbCtx, hbCancel := context.WithCancel(ctx)
 		go func(conn net.Conn) {
 			defer conn.Close()
-			if _, err := conn.Write([]byte("P\n")); err != nil {
+			if _, err := conn.Write(first); err != nil {
 				writeErr <- err
 				return
 			}

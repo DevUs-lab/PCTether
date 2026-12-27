@@ -1,192 +1,314 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/screen_bg"
     android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:gravity="center_horizontal"
-        android:padding="32dp">
+        android:padding="20dp">
 
-    <TextView
-        android:id="@+id/tvAppName"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="PCTether"
-        android:textSize="28sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="8dp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:gravity="center"
+            android:text="USB &amp; Wi-Fi tethering via SOCKS5"
+            android:textColor="@color/text_muted"
+            android:textSize="13sp" />
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="USB Tether via SOCKS5"
-        android:textSize="14sp"
-        android:textColor="#888888"
-        android:layout_marginBottom="40dp" />
+        <!-- Connection status and start/stop -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/card_bg"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/card_stroke"
+            app:strokeWidth="1dp">
 
-    <Button
-        android:id="@+id/btnToggle"
-        android:layout_width="200dp"
-        android:layout_height="56dp"
-        android:text="Start"
-        android:textSize="18sp"
-        android:layout_marginBottom="32dp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:padding="20dp">
 
-    <TextView
-        android:id="@+id/tvStatus"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Status: stopped"
-        android:textSize="16sp"
-        android:layout_marginBottom="8dp" />
+                <TextView
+                    android:id="@+id/tvStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Stopped"
+                    android:textColor="@color/text_muted"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/tvPcStatus"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Not connected to PC"
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:textColor="#888888"
-        android:layout_marginBottom="16dp" />
+                <TextView
+                    android:id="@+id/tvPcStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_badge_off"
+                    android:gravity="center"
+                    android:maxWidth="300dp"
+                    android:paddingLeft="14dp"
+                    android:paddingTop="7dp"
+                    android:paddingRight="14dp"
+                    android:paddingBottom="7dp"
+                    android:text="Not connected to PC"
+                    android:textColor="@color/badge_off_text"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/tvStats"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="↑ 0 B  ↓ 0 B  connections: 0"
-        android:textSize="14sp"
-        android:textColor="#555555"
-        android:fontFamily="monospace" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:layout_marginTop="18dp"
+                    android:backgroundTint="@color/button_start"
+                    android:text="Start"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="16sp"
+                    app:cornerRadius="28dp" />
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="28dp"
-        android:layout_marginBottom="16dp"
-        android:background="#DDDDDD" />
+                <TextView
+                    android:id="@+id/tvStats"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:gravity="center"
+                    android:lineSpacingExtra="3dp"
+                    android:text="Sent 0 B   Received 0 B&#10;Connections: 0"
+                    android:textColor="@color/text_muted"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Wi-Fi mode"
-        android:textSize="18sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="8dp" />
+        <!-- Wi-Fi mode -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            app:cardBackgroundColor="@color/card_bg"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/card_stroke"
+            app:strokeWidth="1dp">
 
-    <androidx.appcompat.widget.SwitchCompat
-        android:id="@+id/switchWifi"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Wi-Fi mode (requires token)"
-        android:textSize="16sp"
-        android:layout_marginBottom="8dp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="20dp">
 
-    <TextView
-        android:id="@+id/tvWifiWarning"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Use only on trusted networks."
-        android:textSize="14sp"
-        android:textStyle="bold"
-        android:textColor="#B71C1C"
-        android:layout_marginBottom="8dp" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Wi-Fi mode"
+                    android:textColor="@color/text_primary"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/tvWifiDetails"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Wi-Fi mode is OFF"
-        android:textSize="14sp"
-        android:textColor="#444444"
-        android:fontFamily="monospace"
-        android:lineSpacingExtra="2dp"
-        android:layout_marginBottom="8dp" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Connect the PC over Wi-Fi or hotspot instead of USB."
+                    android:textColor="@color/text_muted"
+                    android:textSize="13sp" />
 
-    <Button
-        android:id="@+id/btnRegenerateToken"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Regenerate token"
-        android:visibility="gone"
-        android:layout_marginBottom="16dp" />
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switchWifi"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Enable Wi-Fi mode"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Battery optimization"
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="4dp" />
+                <TextView
+                    android:id="@+id/tvWifiWarning"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_warning"
+                    android:lineSpacingExtra="2dp"
+                    android:padding="12dp"
+                    android:text="Use only on trusted networks. A 4-digit PIN is low entropy and SOCKS5 is not encrypted."
+                    android:textColor="@color/warning_text"
+                    android:textSize="12sp" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Set PCTether to Unrestricted so Wi-Fi mode is not interrupted."
-        android:textSize="13sp"
-        android:textColor="#444444"
-        android:layout_marginBottom="8dp" />
+                <LinearLayout
+                    android:id="@+id/wifiTokenPanel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_token_panel"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
 
-    <Button
-        android:id="@+id/btnBattery"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Open battery optimization settings"
-        android:layout_marginBottom="16dp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:letterSpacing="0.12"
+                        android:text="4-DIGIT TOKEN"
+                        android:textColor="@color/text_muted"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/tvVersion"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Version 0.1.2"
-        android:textSize="14sp"
-        android:textColor="#555555"
-        android:gravity="center"
-        android:layout_marginBottom="16dp" />
+                    <TextView
+                        android:id="@+id/tvWifiToken"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="monospace"
+                        android:letterSpacing="0.35"
+                        android:text="0000"
+                        android:textColor="@color/token_text"
+                        android:textIsSelectable="true"
+                        android:textSize="36sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Help &amp; About"
-        android:textSize="18sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="8dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRegenerateToken"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Regenerate token"
+                    android:textAllCaps="false"
+                    android:textColor="@color/primary"
+                    android:visibility="gone"
+                    app:cornerRadius="24dp"
+                    app:strokeColor="@color/primary" />
 
-    <TextView
-        android:id="@+id/tvHelp"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="1. Connect the phone to the PC with a USB data cable.\n2. Enable USB debugging and accept the PC prompt on the phone.\n3. Tap Start above, then connect from the PCTether tray icon on the PC.\n4. Keep this app running while connected."
-        android:textSize="14sp"
-        android:textColor="#444444"
-        android:lineSpacingExtra="2dp"
-        android:layout_marginBottom="12dp" />
+                <TextView
+                    android:id="@+id/tvWifiDetails"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_info_panel"
+                    android:fontFamily="monospace"
+                    android:lineSpacingExtra="3dp"
+                    android:padding="14dp"
+                    android:text="Wi-Fi mode is OFF&#10;Turn on Wi-Fi mode to show the phone's IPv4 address and 4-digit token."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
 
-    <TextView
-        android:id="@+id/tvDeveloper"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Developer: Umair Saeed"
-        android:textSize="14sp"
-        android:textStyle="bold"
-        android:textColor="#444444"
-        android:layout_marginBottom="8dp" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:text="Battery optimization"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/tvLinks"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Website: https://devuspk.netlify.app/\nEmail: umairdevus@gmail.com\nGitHub: https://github.com/DevUs-lab/PCTether"
-        android:textSize="14sp"
-        android:textColor="#1976D2"
-        android:textColorLink="#1976D2"
-        android:autoLink="web|email"
-        android:linksClickable="true"
-        android:lineSpacingExtra="2dp" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="8dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="Set PCTether to Unrestricted so Wi-Fi mode is not interrupted."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBattery"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Open battery optimization settings"
+                    android:textAllCaps="false"
+                    android:textColor="@color/primary"
+                    app:cornerRadius="24dp"
+                    app:strokeColor="@color/primary" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Help and about -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            app:cardBackgroundColor="@color/card_bg"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/card_stroke"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="20dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Quick start"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvHelp"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:lineSpacingExtra="3dp"
+                    android:text="1. Connect the phone to the PC with a USB data cable.&#10;2. Enable USB debugging and accept the PC prompt on the phone.&#10;3. Tap Start above, then connect from the PCTether tray icon on the PC.&#10;4. Keep this app running while connected."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@color/card_stroke" />
+
+                <TextView
+                    android:id="@+id/tvDeveloper"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Developer: Umair Saeed"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvLinks"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:autoLink="web|email"
+                    android:lineSpacingExtra="2dp"
+                    android:linksClickable="true"
+                    android:text="Website: https://devuspk.netlify.app/&#10;Email: umairdevus@gmail.com&#10;GitHub: https://github.com/DevUs-lab/PCTether"
+                    android:textColor="@color/link"
+                    android:textColorLink="@color/link"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvVersion"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center"
+                    android:text="Version 0.1.3"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 </ScrollView>

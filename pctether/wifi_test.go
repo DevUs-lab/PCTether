@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -196,4 +198,46 @@ func TestSocks5AuthHandshake(t *testing.T) {
 			t.Fatal("expected error when server selects no-auth")
 		}
 	})
+}
+
+func TestRunPCLinkAuth(t *testing.T) {
+	tests := []struct {
+		name  string
+		token string
+		want  []string
+	}{
+		{name: "usb", token: "", want: []string{"P\n"}},
+		{name: "wifi", token: "s3cretToken1234567890", want: []string{"AUTH s3cretToken1234567890\n", "P\n"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			defer ln.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go runPCLink(ctx, ln.Addr().String(), tc.token)
+
+			conn, err := ln.Accept()
+			if err != nil {
+				t.Fatalf("accept: %v", err)
+			}
+			defer conn.Close()
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			r := bufio.NewReader(conn)
+			for _, want := range tc.want {
+				line, err := r.ReadString('\n')
+				if err != nil {
+					t.Fatalf("read: %v", err)
+				}
+				if line != want {
+					t.Fatalf("got %q, want %q", line, want)
+				}
+			}
+			cancel()
+		})
+	}
 }

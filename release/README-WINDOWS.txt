@@ -1,4 +1,4 @@
-PCTether for Windows (PC client) - v0.1.2
+PCTether for Windows (PC client) - v0.1.3
 =========================================
 
 Files in this folder:
@@ -10,7 +10,7 @@ Files in this folder:
   Start-PCTether.ps1    shortcut/launcher for the tray app
   Stop-PCTether.ps1     stop helper and fallback cleanup
   README-WINDOWS.txt    this file
-  PCTether-v0.1.2-android.apk  optional copy of the phone app installer
+  PCTether-v0.1.3-android.apk  optional copy of the phone app installer
 
 Requirements:
   - Windows 10 or newer, 64-bit
@@ -18,7 +18,7 @@ Requirements:
   - PCTether phone app installed and started manually (Status: running)
 
 Quick start:
-  1. Install the phone app from PCTether-v0.1.2-android.apk (or copy the APK
+  1. Install the phone app from PCTether-v0.1.3-android.apk (or copy the APK
      to the phone and tap it). Open PCTether, allow notifications, tap Start.
   2. Connect the phone with a USB data cable and accept the "Allow USB
      debugging" RSA prompt.
@@ -26,8 +26,8 @@ Quick start:
      `pctether.exe tray`; Administrator approval is requested if needed.
   4. Left-click the tray icon to connect. While connecting, a small progress
      window appears; when it finishes you get a Connected notification.
-  5. The phone screen shows "Phone is connected with PC" while the tunnel is
-     up.
+  5. The phone screen shows "Phone is connected with PC" (USB) or "Phone is
+     connected with PC via Wi-Fi" in Wi-Fi mode while the tunnel is up.
 
 Tray app:
   - Left-click: connect / disconnect.
@@ -42,6 +42,8 @@ Tray app:
 
 Command line (Administrator PowerShell):
   pctether.exe up          Start the tunnel in this window
+  pctether.exe up --wifi <phone-ip>[:port] --token <token>
+                           Optional Wi-Fi mode (4-digit token; trusted networks only)
   pctether.exe down        Stop a running tunnel cleanly
   pctether.exe status      Show tunnel status and usage counters
   pctether.exe auto        Console auto-connect watcher
